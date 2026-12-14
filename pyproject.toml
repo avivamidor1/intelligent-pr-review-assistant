@@ -26,8 +26,15 @@ analyze-pr = "agent_workflow.cli:run"
 requires = ["uv_build>=0.13.6,<0.14.0"]
 build-backend = "uv_build"
 
+# Two top-level packages in one distribution: the engine and the AvivOps service around it
+# (docs/avivops/phase-1/02-architecture.md §5). uv supports a list here; a uv workspace
+# with two packages is the heavier alternative, not needed while they ship together.
+[tool.uv.build-backend]
+module-name = ["agent_workflow", "avivops"]
+
 [dependency-groups]
 dev = [
     "langfuse>=5.2.0",
     "pytest>=9.2.0",
+    "ruff>=0.17.7",
 ]

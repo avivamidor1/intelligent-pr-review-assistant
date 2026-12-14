@@ -161,7 +161,7 @@ def run_risk_agent(state: ReviewState) -> RiskRun:
     context = RiskAgentContext(
         pr=state["pr"],
         classifications=state["classifications"],
-        project_context=config.PROJECT_CONTEXT_PATH.read_text(encoding="utf-8"),
+        project_context=state["project_context"],
     )
     first = HumanMessage(
         prompts.risk_agent_user(

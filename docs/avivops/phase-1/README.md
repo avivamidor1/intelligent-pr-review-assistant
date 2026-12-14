@@ -1,0 +1,69 @@
+# AvivOps — Phase 1 documentation
+
+> Step A (initial assessment) · 2026-12-13 · **Status: architecture D1–D13 and roadmap M0–M10 approved 2026-12-13** (with the amendments recorded below).
+> This folder is new and separate from the engine's own docs (`docs/PLAN.md`, `docs/phases.md`), which were not modified.
+
+| Document | Content |
+|---|---|
+| [01-assessment.md](01-assessment.md) | How the project works today, and the gap to Phase 1 |
+| [02-architecture.md](02-architecture.md) | Proposed architecture, diagrams, decisions D1–D13, security, failure handling, future extensions |
+| [03-roadmap.md](03-roadmap.md) | Milestones M0–M10 with tasks, dependencies, acceptance criteria and tests; progress tracker |
+| [04-external-setup-checklist.md](04-external-setup-checklist.md) | Everything to do outside the repo (GitHub, GCP, DNS, secrets, CI), with doc links |
+| [05-m1-plan.md](05-m1-plan.md) | Repository context vs. review quality (D6 options), and the M1 plan (Step B) |
+
+---
+
+## Summary
+
+### What we have
+- A high-quality, well-tested **review engine**: a 7-node LangGraph workflow on Claude Opus 5.5, with deterministic preprocessing and routing, one bounded ReAct agent, validation, calibrated confidence and explicit degradation. 158 offline tests (passing on `HEAD`).
+- A CLI front-end: JSON file in → JSON review out (~40 s, ~$0.19 for the sample complex PR).
+- Its input format is almost identical to what GitHub's PR-files API returns.
+
+### What is missing
+- Any GitHub integration (App, webhooks, auth, API client, comments).
+- A network service, background execution, idempotency, structured logs.
+- Per-repository context (today's context file describes Flask and is hard-wired).
+- Container, GKE infrastructure, public HTTPS endpoint, CI/CD, E2E tests.
+- ~~⚠️ The local working tree was broken by an uncommitted change to `src/agent_workflow/config.py`.~~ Resolved in M0.1: change discarded, 158 tests pass.
+
+### What needs to be done externally (details in 04)
+- **GitHub:** test repository, GitHub App (Pull requests R/W, Contents R, Metadata R; `pull_request` events; installable only on your account), private key, webhook secret, install on the test repo; later a test-repo token for E2E.
+- **Google Cloud:** gcloud CLI, budget alert, APIs, Artifact Registry, GKE Autopilot cluster, Secret Manager + add-on, static IP, Workload Identity Federation for CI.
+- **Domain/DNS:** pick a hostname, find your DNS host, A record → static IP, check CAA.
+- **Anthropic:** separate production API key with a spend limit.
+
+### Proposed architecture (details in 02)
+One container on GKE Autopilot running a **FastAPI service around the existing engine**:
+GitHub webhook → HTTPS Ingress (managed cert) → signature check + filter → `202` → bounded in-process queue → worker fetches PR via App installation token → adapter → **unchanged LangGraph engine** → Markdown renderer → one PR comment, updated in place on each push → JSON logs to Cloud Logging.
+**No database, no broker, no extra services in Phase 1**; GitHub itself is the source of truth for installations and posted reviews. Durable queue, database, multiple replicas and a public App are explicitly deferred, behind seams that make them cheap to add.
+
+### Recommended implementation order
+M0 baseline & decisions → M1 engine seam & adapters (offline) → M2 webhook service → M3 GitHub App & client → M4 full loop on your laptop via smee.io → M5 Docker → M6 GKE deploy → M7 domain & HTTPS → M8 CI/CD → M9 E2E → M10 operations.
+Principle: prove each layer **locally and offline first**, add the cloud only when the product loop already works.
+
+---
+
+## Assumptions (stated, not blocking)
+1. Phase 1 has **one environment** (production) plus a test repository; no staging cluster.
+2. ~~The GitHub App is private to your account.~~ **Amended 2026-12-13:** you and your partner must both be able to install it, so the App is installable by any account (**public**), and an **installation allowlist** (deny by default, by GitHub account ID) decides who gets paid reviews. See D2 and M2.3.
+3. **Draft PRs are skipped**; they are reviewed when marked "Ready for review".
+4. **Jev is off** in production; Langfuse is not used in the cloud.
+5. Reviews appear as **one PR comment updated on each push** (not a new comment per push, not inline comments).
+6. A pod restart may lose queued reviews; the next push re-triggers (documented limitation).
+
+## Open questions
+Only the first two block anything; the rest have a default.
+
+| # | Question | Blocks | Default if you don't decide |
+|---|---|---|---|
+| Q1 | ~~The uncommitted `config.py` change: discard it?~~ **Resolved 2026-12-13: discarded; 158 tests pass.** | M0.1 | — |
+| Q2 | ~~Hostname and DNS host?~~ **Decided:** `api.avivops.com` (domain registered via Google Cloud Domains). You confirm where DNS is managed (Cloud DNS or Squarespace) before M7. | M7 | — |
+| Q3 | ~~GCP region?~~ **Decided:** `us-central1` (low cost; latency doesn't matter for async webhooks). | M6 | — |
+| Q4 | ~~Accept assumptions 1–6?~~ **Approved**, with assumption 2 amended (partner + allowlist). | M2–M4 | — |
+| Q5 | ~~Repository-context strategy (D6)~~ **Decided: Option B.** M1.6 (paid comparison) **skipped**; M1 stays fully offline. | M1 | — |
+
+## Current status (2026-12-13)
+- ✅ **M0 done:** baseline restored (158 tests pass), `.DS_Store` ignored, PLAN.md §16 addendum, `ruff` in the dev group.
+- 🟨 **M1 in progress:** [05-m1-plan.md](05-m1-plan.md). ✅ M1.1 project context is a per-review input; ✅ M1.2 generic default context; ✅ M1.3 context builder. Next: M1.4 GitHub PR adapter, M1.5 comment renderer. M1.6 skipped.
+- In parallel, at your own pace: external checklist items G1–G7 and G11 (test repo, GitHub App, allowlist IDs), and D2 (confirm who hosts DNS for `avivops.com`).
