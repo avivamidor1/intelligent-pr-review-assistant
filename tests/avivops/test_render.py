@@ -11,6 +11,7 @@ import pytest
 from agent_workflow.schemas import ReviewOutput
 from avivops import render
 from avivops.render import (
+    Marker,
     RenderError,
     marker,
     parse_marker,
@@ -63,8 +64,12 @@ def test_the_sample_review_renders_as_the_golden_file() -> None:
 
 
 def test_marker_round_trip_and_strict_parsing() -> None:
-    assert parse_marker(render_review(_output(), head_sha=SHA)) == SHA
-    assert parse_marker(render_failure(head_sha=SHA, reference="job-1")) == SHA
+    assert parse_marker(render_review(_output(), head_sha=SHA)) == Marker(SHA, failed=False)
+    assert parse_marker(render_failure(head_sha=SHA, reference="job-1")) == Marker(SHA, failed=True)
+    assert render_failure(head_sha=SHA, reference="j").startswith(
+        f"<!-- avivops:review v1 sha={SHA} state=failed -->\n"
+    )
+    assert parse_marker(f"<!-- avivops:review v1 sha={SHA} state=done -->") is None
     assert parse_marker("Some comment\n" + marker(SHA)) is None  # only at the very start
     assert parse_marker(f"<!-- avivops:review v0 sha={SHA} -->") is None  # another version
     assert parse_marker("") is None
@@ -102,7 +107,7 @@ def test_model_text_cant_ping_link_open_html_or_forge_structure() -> None:
     assert not re.search(r"(#|GH-)\d", body, re.IGNORECASE)  # no issue/PR references
     assert "<img" not in body and "&lt;img" in body
     assert body.count("<details>") == 1 and body.count("<summary>") == 1  # only our trace fold
-    assert body.count("<!-- avivops") == 1 and parse_marker(body) == SHA  # no second marker
+    assert body.count("<!-- avivops") == 1 and parse_marker(body) == (SHA, False)  # no second marker
     assert "](" not in body and "click here (https://evil.example)" in body
     lines = body.splitlines()
     assert "## Approved" not in lines and not any(line.startswith(("> quoted", "1. numbered", "- bullet")) for line in lines)

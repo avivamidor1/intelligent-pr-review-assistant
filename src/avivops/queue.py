@@ -108,7 +108,8 @@ def _key(job: ReviewJob) -> PullRequestKey:
     return (job.repo_id, job.pr_number)
 
 
-def _job_log(job: ReviewJob) -> dict[str, object]:
+def job_log_fields(job: ReviewJob) -> dict[str, object]:
+    """The log fields that identify a job (IDs and numbers only)."""
     return {
         "job_id": job.job_id,
         "delivery_id": job.delivery_id,
@@ -185,7 +186,7 @@ class WorkerQueue:
         for job in dropped:
             log.warning(
                 "job dropped at shutdown",
-                extra=_job_log(job) | {"outcome": "dropped", "reason": "shutdown"},
+                extra=job_log_fields(job) | {"outcome": "dropped", "reason": "shutdown"},
             )
 
         deadline = time.monotonic() + self._drain_timeout_s
@@ -217,7 +218,7 @@ class WorkerQueue:
                 running.superseded.set()
                 log.info(
                     "running job superseded by a newer commit",
-                    extra=_job_log(job) | {"replaced_job_id": running.job.job_id, "outcome": "superseding"},
+                    extra=job_log_fields(job) | {"replaced_job_id": running.job.job_id, "outcome": "superseding"},
                 )
             replaced = self._waiting.get(key)
             if replaced is None and len(self._waiting) >= self.max_waiting:
@@ -229,7 +230,7 @@ class WorkerQueue:
         if replaced is not None:
             log.info(
                 "job coalesced",
-                extra=_job_log(job) | {"replaced_job_id": replaced.job_id, "outcome": "coalesced"},
+                extra=job_log_fields(job) | {"replaced_job_id": replaced.job_id, "outcome": "coalesced"},
             )
 
     # -----------------------------------------------------------------------
@@ -277,7 +278,7 @@ class WorkerQueue:
             except Exception as exc:  # noqa: BLE001 - a bug in a job must not kill its worker
                 log.error(
                     "job crashed",
-                    extra=_job_log(entry.job) | {"outcome": "crashed"} | error_fields(exc),
+                    extra=job_log_fields(entry.job) | {"outcome": "crashed"} | error_fields(exc),
                 )
             finally:
                 with self._cond:

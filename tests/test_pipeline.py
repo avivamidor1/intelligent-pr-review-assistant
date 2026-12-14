@@ -2156,6 +2156,44 @@ def test_two_repositories_in_one_process_never_share_context(llm_calls: list[LLM
     assert "Flask" not in system_a and "Flask" not in system_b  # the bundled file isn't mixed in
 
 
+def test_concurrent_reviews_on_one_graph_stay_separate(
+    llm_calls: list[LLMCall], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # AvivOps runs reviews on worker threads sharing one compiled graph (M4). A barrier in the
+    # architecture call holds all runs inside the graph at once; each must keep its own PR
+    # and context.
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    runs = 6
+    barrier = threading.Barrier(runs, timeout=10)
+    fake = llm.structured_call
+
+    def together(schema: type, **kwargs: object) -> tuple[object, llm.Usage]:
+        if schema is ArchitectureFindings:
+            barrier.wait()
+        return fake(schema, **kwargs)
+
+    monkeypatch.setattr(llm, "structured_call", together)
+    graph = build_graph()
+
+    def review(n: int) -> ReviewOutput:
+        raw = _pr(_file(f"src/r{n}/core.py", ["x = 2"], ["x = 1"])).model_dump()
+        context = _context_for(f"R{n}", f"src/r{n}/core.py")
+        return graph.invoke({"raw_pr": raw, "project_context": context})["output"]
+
+    with ThreadPoolExecutor(runs) as pool:
+        outputs = list(pool.map(review, range(runs)))
+
+    for n, output in enumerate(outputs):
+        assert output.review_focus_areas[0].startswith(f"src/r{n}/core.py")
+        assert any(f"rule: core file `src/r{n}/core.py`" in line for line in output.reasoning_trace)
+    systems = [c.system for c in llm_calls if c.schema is ArchitectureFindings]
+    markers = [re.findall(r"MARKER-R\d+", system) for system in systems]
+    assert sorted(m for found in markers for m in found) == sorted(f"MARKER-R{n}" for n in range(runs))
+    assert all(len(found) == 1 for found in markers)  # no prompt holds another run's context
+
+
 @pytest.mark.parametrize("given", [pytest.param({}, id="absent"), pytest.param({"project_context": None}, id="None")])
 def test_no_context_given_uses_the_bundled_file(given: dict, llm_calls: list[LLMCall]) -> None:
     # The CLI's behaviour: unchanged. `src/flask/app.py` is a core path of the bundled Flask file.

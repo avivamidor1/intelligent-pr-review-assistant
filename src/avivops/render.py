@@ -5,7 +5,8 @@ Design: docs/avivops/phase-1/02-architecture.md (D5, §7, §8) and 05-m1-plan.md
 One comment per PR, updated in place on every push. It starts with a hidden marker,
 `<!-- avivops:review v1 sha=<head sha> -->`, which the service uses to find its own comment
 (together with the comment's author, which must be the App) and to see which commit it
-reviewed (`parse_marker`).
+reviewed (`parse_marker`). A failure notice's marker ends in ` state=failed` (M4.2), so a
+commit whose review failed isn't taken as reviewed.
 
 Everything the model wrote is untrusted: it's derived from PR content, which can carry
 prompt injection. Before it reaches GitHub, the renderer:
@@ -24,12 +25,16 @@ from __future__ import annotations
 
 import re
 from collections.abc import Sequence
+from typing import NamedTuple
 
 from agent_workflow.schemas import ReviewOutput
 
 MARKER_VERSION = "v1"
 _SHA = re.compile(r"[0-9a-f]{7,40}")
-_MARKER = re.compile(rf"\A<!-- avivops:review {MARKER_VERSION} sha=([0-9a-f]{{7,40}}) -->")
+_FAILED_STATE = "state=failed"
+_MARKER = re.compile(
+    rf"\A<!-- avivops:review {MARKER_VERSION} sha=([0-9a-f]{{7,40}})( {_FAILED_STATE})? -->"
+)
 
 # GitHub rejects a comment over 65,536 characters; the margin leaves room for its own
 # counting and for the zero-width spaces neutralising adds.
@@ -117,28 +122,35 @@ def render_review(
 
 def render_failure(*, head_sha: str, reference: str) -> str:
     """The comment body when no review could be produced (a fatal error, §8). `reference` is
-    our job ID, so the logs can be found; it never carries the error itself."""
+    our job ID, so the logs can be found; it never carries the error itself. Its marker says
+    `state=failed`, so the service retries the same commit instead of calling it reviewed."""
     ref = _text(reference, 100)
     return (
-        f"{marker(head_sha)}\n\n## AvivOps review\n\n"
+        f"{marker(head_sha, failed=True)}\n\n## AvivOps review\n\n"
         f"> ⚠️ **AvivOps could not review this commit.** The error was logged with reference "
         f"`{ref}`. Pushing a new commit retries the review.\n\n"
         f"---\n<sub>Commit `{head_sha[:7]}` · {_DISCLAIMER}</sub>\n"
     )
 
 
-def marker(head_sha: str) -> str:
+class Marker(NamedTuple):
+    sha: str  # the head SHA the comment is about
+    failed: bool  # a failure notice, not a review
+
+
+def marker(head_sha: str, *, failed: bool = False) -> str:
     """The hidden first line of every AvivOps comment."""
     if not _SHA.fullmatch(head_sha):
         raise RenderError(f"not a commit SHA: {head_sha[:50]!r}")
-    return f"<!-- avivops:review {MARKER_VERSION} sha={head_sha} -->"
+    state = f" {_FAILED_STATE}" if failed else ""
+    return f"<!-- avivops:review {MARKER_VERSION} sha={head_sha}{state} -->"
 
 
-def parse_marker(body: str) -> str | None:
-    """The reviewed head SHA, if `body` starts with our marker; otherwise None. The service
-    must also check that the comment's author is the App: anyone can type this line."""
+def parse_marker(body: str) -> Marker | None:
+    """Our marker, if `body` starts with it; otherwise None. The service must also check that
+    the comment's author is the App: anyone can type this line."""
     found = _MARKER.match(body)
-    return found.group(1) if found else None
+    return Marker(sha=found.group(1), failed=found.group(2) is not None) if found else None
 
 
 # ---------------------------------------------------------------------------

@@ -58,6 +58,10 @@ LOG_FIELDS = (
     "dropped",
     "error_type",
     "stack",
+    # M4.2: the review job's summary line
+    "comment_id",
+    "risk_level",
+    "degraded",
 )
 
 _HANDLER_MARK = "_avivops_json_handler"
