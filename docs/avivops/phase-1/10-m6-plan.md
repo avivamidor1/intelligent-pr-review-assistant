@@ -128,3 +128,10 @@ Static IP, Ingress, managed certificate, DNS, and moving the GitHub webhook to t
   - Config as pushed: user `10001:10001`, `CMD ["python", "-m", "avivops"]`, port 8080. Environment variable names: `GPG_KEY`, `LANG`, `PATH`, `PORT`, `PYTHONDONTWRITEBYTECODE`, `PYTHONUNBUFFERED`, `PYTHON_SHA256`, `PYTHON_VERSION`. All come from the base image or our Dockerfile; `GPG_KEY` is the public key ID the base image uses to verify Python's source, not a secret.
 - **Local start under amd64 emulation** (throwaway secrets as files at `/run/secrets/avivops/`, `--read-only`, `--cap-drop ALL`, `no-new-privileges`): ready in ~4 s, `/healthz` 200, unsigned webhook 401.
 - `deploy/k8s/30-deployment.yaml` now references `:ef5a8ee13eb3`. `deploy/k8s/README.md` gained "Pause and resume" (scale to 0/1) and "Full teardown and rebuild", at your request: the workload is paused when you're not testing or demoing.
+
+### M6.6: Autopilot cluster (2026-12-14, you)
+- `gcloud container clusters create-auto avivops --location us-central1 --release-channel regular --enable-secret-manager`, then `get-credentials` (context `gke_aviv-517610_us-central1_avivops`).
+- Checked (read-only): `RUNNING`, Autopilot, Regular channel, control plane **1.36.6-gke.1146000**; `secretManagerConfig.enabled: true`; Workload Identity pool `aviv-517610.svc.id.goog`. CSI driver `secrets-store-gke.csi.k8s.io` installed with `tokenRequests` for that pool (the driver gets its own token, so `automountServiceAccountToken: false` should hold). `SecretProviderClass` CRD present.
+- **Server-side dry run** of `deploy/k8s/`. As expected, the Namespace is accepted and the namespaced objects fail only because the namespace isn't persisted in a dry run. The same objects dry-run in `default` were **all accepted**. Autopilot's changes: it added `ephemeral-storage: 1Gi` (request = limit, its default) and nothing else. No CPU limit was added (the cluster supports bursting); grace period 120 s and both security contexts unchanged.
+- Local kubectl is **1.34** (Docker Desktop's, `/usr/local/bin`) against a 1.36 server, outside the ±1 supported skew. It works so far; installing a current kubectl is recommended.
+
