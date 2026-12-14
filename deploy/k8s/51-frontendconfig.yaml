@@ -1,0 +1,14 @@
+# HTTP → HTTPS redirect at the load balancer (M7.3, decision 5; architecture §7).
+# GKE adds a redirect-only HTTP forwarding rule on the same IP; up to 5 rules cost the same.
+# 308 keeps the method, so a POST to http:// isn't turned into a GET.
+apiVersion: networking.gke.io/v1beta1
+kind: FrontendConfig
+metadata:
+  name: avivops
+  namespace: avivops
+  labels:
+    app.kubernetes.io/name: avivops
+spec:
+  redirectToHttps:
+    enabled: true
+    responseCodeName: PERMANENT_REDIRECT

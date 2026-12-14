@@ -1,5 +1,8 @@
-# In-cluster access to the service (M6.4). M6: reached with `kubectl port-forward`;
-# M7 puts an Ingress (HTTPS load balancer) in front of it.
+# In-cluster access to the service (M6.4), and the Ingress's backend (M7.3).
+# ClusterIP with container-native load balancing (NEGs): the LB sends traffic straight to the
+# pod. GKE had already added the NEG annotation on this Autopilot cluster (seen in M7.3's
+# `kubectl diff`); it's written here byte for byte as GKE set it, because Google says not to
+# remove or change it once applied. The BackendConfig sets the LB health check (/healthz on 8080).
 apiVersion: v1
 kind: Service
 metadata:
@@ -7,6 +10,9 @@ metadata:
   namespace: avivops
   labels:
     app.kubernetes.io/name: avivops
+  annotations:
+    cloud.google.com/neg: '{"ingress":true}'
+    cloud.google.com/backend-config: '{"default": "avivops"}'
 spec:
   type: ClusterIP
   selector:
