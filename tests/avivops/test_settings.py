@@ -10,7 +10,11 @@ from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
 from avivops.settings import (
     DEFAULT_DEDUPE_SIZE,
+    DEFAULT_DRAIN_TIMEOUT_S,
+    DEFAULT_JOB_TIMEOUT_S,
     DEFAULT_MAX_BODY_BYTES,
+    DEFAULT_QUEUE_SIZE,
+    DEFAULT_WORKERS,
     MAX_PRIVATE_KEY_FILE_BYTES,
     SettingsError,
     load_github_app_settings,
@@ -75,6 +79,62 @@ def test_bad_account_ids_fail(raw: str) -> None:
     ],
 )
 def test_bad_optional_values_fail(name: str, raw: str) -> None:
+    with pytest.raises(SettingsError, match=name):
+        load_settings(_env(**{name: raw}))
+
+
+def test_queue_settings_defaults() -> None:
+    settings = load_settings(_env())
+    assert (settings.workers, settings.queue_size) == (DEFAULT_WORKERS, DEFAULT_QUEUE_SIZE)
+    assert (settings.job_timeout_s, settings.drain_timeout_s) == (
+        DEFAULT_JOB_TIMEOUT_S,
+        DEFAULT_DRAIN_TIMEOUT_S,
+    )
+    assert (DEFAULT_WORKERS, DEFAULT_QUEUE_SIZE, DEFAULT_JOB_TIMEOUT_S, DEFAULT_DRAIN_TIMEOUT_S) == (
+        2,
+        20,
+        600,
+        90,
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "raw", "field", "value"),
+    [
+        ("AVIVOPS_WORKERS", "1", "workers", 1),
+        ("AVIVOPS_WORKERS", "8", "workers", 8),
+        ("AVIVOPS_QUEUE_SIZE", "1000", "queue_size", 1000),
+        ("AVIVOPS_JOB_TIMEOUT_S", "60", "job_timeout_s", 60),
+        ("AVIVOPS_JOB_TIMEOUT_S", " 3600 ", "job_timeout_s", 3600),
+        ("AVIVOPS_DRAIN_TIMEOUT_S", "0", "drain_timeout_s", 0),  # 0: don't wait at all
+        ("AVIVOPS_DRAIN_TIMEOUT_S", "600", "drain_timeout_s", 600),
+    ],
+)
+def test_queue_settings_in_range(name: str, raw: str, field: str, value: int) -> None:
+    assert getattr(load_settings(_env(**{name: raw})), field) == value
+
+
+@pytest.mark.parametrize(
+    ("name", "raw", "shown"),
+    [
+        ("AVIVOPS_WORKERS", "0", "1–8"),
+        ("AVIVOPS_WORKERS", "9", "1–8"),
+        ("AVIVOPS_QUEUE_SIZE", "1001", "1–1000"),
+        ("AVIVOPS_JOB_TIMEOUT_S", "59", "60–3600"),
+        ("AVIVOPS_DRAIN_TIMEOUT_S", "601", "0–600"),
+    ],
+)
+def test_queue_settings_out_of_range_name_the_range(name: str, raw: str, shown: str) -> None:
+    with pytest.raises(SettingsError, match=name) as info:
+        load_settings(_env(**{name: raw}))
+    assert shown in str(info.value)
+
+
+@pytest.mark.parametrize(
+    "name", ["AVIVOPS_WORKERS", "AVIVOPS_QUEUE_SIZE", "AVIVOPS_JOB_TIMEOUT_S", "AVIVOPS_DRAIN_TIMEOUT_S"]
+)
+@pytest.mark.parametrize("raw", ["two", "-1", "1.5"])
+def test_queue_settings_must_be_whole_numbers(name: str, raw: str) -> None:
     with pytest.raises(SettingsError, match=name):
         load_settings(_env(**{name: raw}))
 

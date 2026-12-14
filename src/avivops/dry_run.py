@@ -34,10 +34,10 @@ from dotenv import find_dotenv, load_dotenv
 
 from agent_workflow.schemas import PRInput
 from avivops.adapter import AdapterError, adapt_pull_request
-from avivops.context import RepoContext, build_context, files_to_fetch
 from avivops.github_auth import InstallationTokenProvider
 from avivops.github_client import GitHubClient
 from avivops.github_http import GitHubError, new_http_client
+from avivops.review_job import ContextSummary, fetch_context
 from avivops.settings import SettingsError, load_github_app_settings
 
 EXIT_OK = 0
@@ -48,15 +48,6 @@ EXIT_ADAPTER = 5
 
 class RepositoryMismatch(Exception):
     """The PR's base repository isn't the one named on the command line."""
-
-
-@dataclass(frozen=True)
-class ContextSummary:
-    tree_paths: int
-    tree_truncated: bool
-    fetched: tuple[str, ...]
-    missing: tuple[str, ...]  # listed in the tree, but no text came back (binary, 404)
-    context: RepoContext
 
 
 @dataclass(frozen=True)
@@ -86,7 +77,7 @@ def run_dry_run(client: GitHubClient, pr_number: int, *, with_context: bool) -> 
 
     base_sha = str(base.get("sha", ""))
     head = pull.get("head") if isinstance(pull.get("head"), dict) else {}
-    summary = _context(client, base_sha) if with_context else None
+    summary = fetch_context(client, base_sha) if with_context else None
     return DryRunResult(
         raw_pr=adapted.raw_pr,
         notes=adapted.notes,
@@ -95,27 +86,6 @@ def run_dry_run(client: GitHubClient, pr_number: int, *, with_context: bool) -> 
         files=len(files),
         files_truncated=files_truncated,
         context=summary,
-    )
-
-
-def _context(client: GitHubClient, base_sha: str) -> ContextSummary:
-    """The repository context from the base commit, in the order M4 will use."""
-    listing = client.get_tree_paths(base_sha)
-    texts: dict[str, str] = {}
-    missing: list[str] = []
-    for path in files_to_fetch(listing.paths):
-        found = client.get_file_text(path, base_sha)
-        if found is None:
-            missing.append(path)
-        else:
-            texts[path] = found.text
-    context = build_context(texts, listing.paths)
-    return ContextSummary(
-        tree_paths=len(listing.paths),
-        tree_truncated=listing.truncated,
-        fetched=tuple(texts),
-        missing=tuple(missing),
-        context=context,
     )
 
 

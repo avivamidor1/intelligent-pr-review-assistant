@@ -4,6 +4,9 @@ Design: docs/avivops/phase-1/06-m2-plan.md ("Settings"). A missing or invalid va
 process at startup (architecture §8, "fail fast"), with an error that names the variable but
 never repeats its value, since that value may be the secret.
 
+The review worker queue's settings (M4.1, docs/avivops/phase-1/08-m4-plan.md) are optional,
+with defaults: workers, waiting-queue size, the job deadline and the shutdown drain timeout.
+
 Deny by default: `AVIVOPS_ALLOWED_ACCOUNT_IDS` must be set, so a deploy that forgets it fails
 visibly, but it may be empty, and an empty list lets no account through (architecture D2).
 
@@ -21,6 +24,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from cryptography.exceptions import UnsupportedAlgorithm
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
@@ -41,7 +45,26 @@ DEFAULT_MAX_BODY_BYTES = 25 * 1024 * 1024
 DEFAULT_DEDUPE_SIZE = 10_000
 MIN_SECRET_LENGTH = 16
 
+# The review worker queue (M4.1, docs/avivops/phase-1/08-m4-plan.md "New settings").
+DEFAULT_WORKERS = 2  # reviews are I/O-bound (~40 s, mostly waiting on Claude)
+DEFAULT_QUEUE_SIZE = 20  # waiting jobs (distinct PRs); full → 503, re-deliverable (D3)
+DEFAULT_JOB_TIMEOUT_S = 600  # the job's deadline (architecture §8: 10 minutes)
+DEFAULT_DRAIN_TIMEOUT_S = 90  # shutdown waits this long for running reviews (M6: grace period above it)
+
+# The queue settings' ranges (inclusive), also named in the error message: bounds aren't secret.
+_BOUNDED_INTS: dict[str, tuple[int, int]] = {
+    "workers": (1, 8),
+    "queue_size": (1, 1_000),
+    "job_timeout_s": (60, 3_600),
+    "drain_timeout_s": (0, 600),
+}
+
 LOG_LEVELS = frozenset({"CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"})
+
+
+def _bounded(name: str, default: int) -> Any:
+    low, high = _BOUNDED_INTS[name]
+    return Field(default, ge=low, le=high)
 
 
 class SettingsError(ValueError):
@@ -58,6 +81,10 @@ class Settings(BaseModel):
     max_body_bytes: PositiveInt = DEFAULT_MAX_BODY_BYTES
     dedupe_size: PositiveInt = DEFAULT_DEDUPE_SIZE
     log_level: str = "INFO"
+    workers: int = _bounded("workers", DEFAULT_WORKERS)
+    queue_size: int = _bounded("queue_size", DEFAULT_QUEUE_SIZE)
+    job_timeout_s: int = _bounded("job_timeout_s", DEFAULT_JOB_TIMEOUT_S)
+    drain_timeout_s: int = _bounded("drain_timeout_s", DEFAULT_DRAIN_TIMEOUT_S)
 
 
 def _env_name(field: str) -> str:
@@ -96,11 +123,12 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         "webhook_secret": env[_env_name("webhook_secret")],
         "allowed_account_ids": _parse_account_ids(env[_env_name("allowed_account_ids")]),
     }
-    for name in ("max_body_bytes", "dedupe_size"):
+    for name in ("max_body_bytes", "dedupe_size", *_BOUNDED_INTS):
         raw = env.get(_env_name(name), "").strip()
         if raw:
             if not raw.isdigit():
-                raise SettingsError(f"{_env_name(name)} must be a positive integer")
+                kind = "a whole number" if name == "drain_timeout_s" else "a positive integer"
+                raise SettingsError(f"{_env_name(name)} must be {kind}")
             values[name] = int(raw)
     level = env.get(_env_name("log_level"), "").strip().upper()
     if level:
@@ -114,10 +142,18 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
         return Settings(**values)
     except ValidationError as exc:
         # Pydantic's message can include the input value. Name the variables only.
-        names = sorted({_env_name(str(err["loc"][0])) for err in exc.errors() if err["loc"]})
-        hint = f" ({_env_name('webhook_secret')}: at least {MIN_SECRET_LENGTH} characters)"
-        detail = hint if _env_name("webhook_secret") in names else ""
-        raise SettingsError(f"invalid value for {', '.join(names)}{detail}") from None
+        fields = sorted({str(err["loc"][0]) for err in exc.errors() if err["loc"]})
+        hints = []
+        if "webhook_secret" in fields:
+            hints.append(f"{_env_name('webhook_secret')}: at least {MIN_SECRET_LENGTH} characters")
+        hints += [
+            f"{_env_name(name)}: {low}–{high}"
+            for name, (low, high) in _BOUNDED_INTS.items()
+            if name in fields
+        ]
+        detail = f" ({'; '.join(hints)})" if hints else ""
+        names = ", ".join(_env_name(name) for name in fields)
+        raise SettingsError(f"invalid value for {names}{detail}") from None
 
 
 def log_level_number(settings: Settings) -> int:

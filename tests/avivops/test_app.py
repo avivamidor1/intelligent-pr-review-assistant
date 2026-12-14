@@ -1,4 +1,8 @@
-"""AvivOps M2.1: app startup, /healthz and JSON logging. Offline."""
+"""AvivOps M2.1: app startup, /healthz and JSON logging. Offline.
+
+These tests inject M2's recording queue, so no review pipeline is built; the M4 startup
+(GitHub App settings, Anthropic key, worker queue) is tested in test_service_flow.py.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +14,7 @@ from fastapi.testclient import TestClient
 
 from avivops.app import create_app
 from avivops.logging import JsonFormatter, configure_logging
+from avivops.queue import RecordingJobQueue
 from avivops.settings import Settings, SettingsError
 
 SECRET = "test-secret-0123456789"
@@ -20,14 +25,14 @@ def _settings(ids: frozenset[int] = frozenset({101})) -> Settings:
 
 
 def test_healthz() -> None:
-    with TestClient(create_app(_settings())) as client:
+    with TestClient(create_app(_settings(), RecordingJobQueue())) as client:
         response = client.get("/healthz")
     assert response.status_code == 200
     assert response.json() == {"status": "ok"}
 
 
 def test_no_public_api_docs() -> None:
-    with TestClient(create_app(_settings())) as client:
+    with TestClient(create_app(_settings(), RecordingJobQueue())) as client:
         for path in ("/docs", "/redoc", "/openapi.json"):
             assert client.get(path).status_code == 404
 
@@ -42,7 +47,7 @@ def test_startup_fails_on_bad_environment(monkeypatch: pytest.MonkeyPatch) -> No
 def test_startup_reads_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("AVIVOPS_WEBHOOK_SECRET", SECRET)
     monkeypatch.setenv("AVIVOPS_ALLOWED_ACCOUNT_IDS", "101,202")
-    app = create_app()
+    app = create_app(queue=RecordingJobQueue())
     with TestClient(app) as client:
         assert client.get("/healthz").status_code == 200
         assert app.state.settings.allowed_account_ids == frozenset({101, 202})
@@ -52,7 +57,7 @@ def test_empty_allowlist_warns(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.INFO, logger="avivops"):
         logging.getLogger("avivops").addHandler(caplog.handler)
         try:
-            with TestClient(create_app(_settings(frozenset()))):
+            with TestClient(create_app(_settings(frozenset()), RecordingJobQueue())):
                 pass
         finally:
             logging.getLogger("avivops").removeHandler(caplog.handler)

@@ -14,6 +14,7 @@ from conftest import TEST_SECRET, SignedRequest
 from fastapi.testclient import TestClient
 
 from avivops.app import create_app
+from avivops.queue import RecordingJobQueue
 from avivops.settings import Settings
 from avivops.webhooks import Delivery, classify
 
@@ -34,6 +35,33 @@ def decide(event: str, payload: dict[str, Any], allowed: frozenset[int] = ALLOWE
 
 
 # --- pull_request: what gets reviewed -----------------------------------------------------
+
+
+def test_recorded_delivery_is_reviewed_with_the_right_target() -> None:
+    # A real `pull_request.opened` delivery to the test App (M4.4), trimmed: the hand-built
+    # fixtures' shape holds for what GitHub actually sends.
+    payload = load("pull_request.opened.recorded")
+    owner = payload["repository"]["owner"]["id"]
+    decision = decide("pull_request", payload, frozenset({owner}))
+    assert decision.kind == "review" and decision.target is not None
+    target = decision.target
+    assert (target.installation_id, target.repo_id, target.owner_id) == (
+        payload["installation"]["id"],
+        payload["repository"]["id"],
+        owner,
+    )
+    assert (target.repo_full_name, target.pr_number, target.head_sha, target.action) == (
+        payload["repository"]["full_name"],
+        payload["number"],
+        payload["pull_request"]["head"]["sha"],
+        "opened",
+    )
+
+
+def test_recorded_delivery_is_denied_when_not_allowlisted() -> None:
+    decision = decide("pull_request", load("pull_request.opened.recorded"), frozenset({OWNER_ID}))
+    assert (decision.kind, decision.reason) == ("ignored", "account_not_allowed")
+
 
 
 @pytest.mark.parametrize(
@@ -200,7 +228,7 @@ def test_ping_is_logged() -> None:
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     settings = Settings(webhook_secret=TEST_SECRET, allowed_account_ids=ALLOWED)
-    with TestClient(create_app(settings)) as test_client:
+    with TestClient(create_app(settings, RecordingJobQueue())) as test_client:
         yield test_client
 
 
@@ -232,7 +260,7 @@ def test_route_responses(
 
 def test_route_with_empty_allowlist(signed: SignedRequest) -> None:
     settings = Settings(webhook_secret=TEST_SECRET, allowed_account_ids=frozenset())
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings, RecordingJobQueue())) as client:
         body, headers = signed(load("pull_request.opened"))
         response = client.post("/webhooks/github", content=body, headers=headers)
     assert (response.status_code, response.json()["reason"]) == (200, "account_not_allowed")
