@@ -350,3 +350,39 @@ def test_logs_carry_metadata_but_no_token_or_body(caplog: pytest.LogCaptureFixtu
         (2, 2.0, "rate_limited"),
     ]
     assert all(r.path == "/repos/octo/sandbox/pulls/1" for r in records)
+
+
+# ---------------------------------------------------------------------------
+# Streaming (M3.3b)
+# ---------------------------------------------------------------------------
+
+
+class Chunks(httpx.SyncByteStream):
+    def __init__(self, count: int) -> None:
+        self.count = count
+        self.served = 0
+
+    def __iter__(self):
+        for _ in range(self.count):
+            self.served += 1
+            yield b"abc"
+
+
+def test_stream_returns_open_success_response() -> None:
+    body = Chunks(100)
+    run = Run(httpx.Response(200, stream=body))
+    response = run(stream=True)
+    try:
+        assert body.served == 0  # nothing read yet: the caller decides how much
+        assert next(response.iter_bytes()) == b"abc"
+        assert body.served == 1
+    finally:
+        response.close()
+
+
+def test_stream_error_bodies_are_read_and_classified() -> None:
+    message = "You have exceeded a secondary rate limit."
+    run = Run(error(403, message), error(404), httpx.Response(200, content=b"x"))
+    with pytest.raises(GitHubNotFound):
+        run(stream=True)
+    assert run.waits == [SECONDARY_LIMIT_WAIT_S]  # the 403 body was read to see the message

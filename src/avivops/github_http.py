@@ -17,6 +17,10 @@ M3.3a Step C against GitHub's docs ("Rate limits for the REST API", "Best practi
   process it: a connection that never opened, or a rate-limit rejection. Never after a 5xx
   or a read timeout, where a retry could post the comment twice.
 
+With `stream=True` a 2xx response is returned still open, so the caller can read a bounded
+prefix and close it (`get_file_text`, M3.3b); an error response is read (it's small) and
+classified as usual. The retry rules are the same.
+
 Requests go to `api.github.com` over HTTPS only, so a token can't be sent anywhere else, even
 from a `Link` header. Errors and logs carry method, path, status and GitHub's request ID;
 never headers (the token) or bodies.
@@ -153,11 +157,15 @@ def send(
     params: Mapping[str, Any] | None = None,
     json: Any = None,
     idempotent: bool = True,
+    stream: bool = False,
     sleep: Sleep = time.sleep,
     clock: Clock = time.time,
     rng: Random = random.random,
 ) -> httpx.Response:
-    """Send one GitHub request with the retry policy above. Returns a 2xx response or raises."""
+    """Send one GitHub request with the retry policy above. Returns a 2xx response or raises.
+
+    With `stream=True` the 2xx response is open: the caller must close it.
+    """
     path = require_github_url(method, url).path
     secondary_hits = 0
 
@@ -166,7 +174,13 @@ def send(
         fields: dict[str, Any] = {"method": method, "path": path, "attempt": attempt}
         started = time.monotonic()
         try:
-            response = http.request(method, url, headers=dict(headers), params=params, json=json)
+            request = http.build_request(method, url, headers=dict(headers), params=params, json=json)
+            response = http.send(request, stream=stream)
+            if stream and response.status_code >= 300:
+                try:
+                    response.read()  # an error body is small; needed to classify a 403
+                finally:
+                    response.close()
         except httpx.TransportError as exc:
             reason = type(exc).__name__
             # A connection that never opened means GitHub never saw the request.
