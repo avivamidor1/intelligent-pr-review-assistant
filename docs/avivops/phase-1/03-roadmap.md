@@ -28,7 +28,7 @@ flowchart LR
 | # | Milestone | Status | Main external dependency |
 |---|---|---|---|
 | M0 | Baseline & decisions | ✅ | — |
-| M1 | Engine seam & pure adapters | 🟨 in progress ([05-m1-plan.md](05-m1-plan.md)) | — |
+| M1 | Engine seam & pure adapters | ✅ ([05-m1-plan.md](05-m1-plan.md)) | — |
 | M2 | Service skeleton & webhook receiver | ⬜ | — |
 | M3 | GitHub App & GitHub client | ⬜ | GitHub App, test repo |
 | M4 | Review pipeline + local end-to-end | ⬜ | smee.io channel, Anthropic key |
@@ -70,7 +70,7 @@ M1 and M2 are independent and can be done in either order. M5 (Dockerfile) techn
   - ✅ **M1.2** *(done 2026-12-14)* `default_project_context.md`: generic conventions, **no** core paths.
   - ✅ **M1.3** *(done 2026-12-14)* `avivops/context.py`: the D6 Option B context builder (`files_to_fetch`, `build_context` → markdown + provenance), offline tests.
   - ✅ **M1.4** *(done 2026-12-14)* `avivops/adapter.py`: GitHub PR JSON + list of file objects → `PRInput` dict (`filename→path`, `additions/deletions`, `patch→diff`, status mapping incl. `copied/changed`), with tests on recorded real API responses (added, removed, renamed, binary, too-large-no-patch).
-  - **M1.5** `avivops/render.py`: `ReviewOutput` + degraded/fallback/head SHA → Markdown with hidden marker; mention neutralising; length cap; tests incl. snapshot of the sample review.
+  - ✅ **M1.5** *(done 2026-12-14)* `avivops/render.py`: `ReviewOutput` + degraded/fallback/head SHA → Markdown with hidden marker; mention neutralising; length cap; tests incl. snapshot of the sample review.
 - **Deliverables:** engine accepts context; context builder, adapter + renderer with tests. (Numbering follows [05-m1-plan.md](05-m1-plan.md).)
 - **Dependencies:** M0.
 - **External actions:** none (fixtures can be captured with `gh api` from any public PR).

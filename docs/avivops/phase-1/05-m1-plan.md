@@ -1,6 +1,6 @@
 # 05 — M1 plan (Step B): engine seam & pure adapters
 
-> Written 2026-12-13 · **Status: approved; D6 = Option B, M1.6 skipped (fully offline). M1.1 ✅ 2026-12-13; M1.2 ✅ M1.3 ✅ M1.4 ✅ 2026-12-14; M1.5 pending.**
+> Written 2026-12-13 · **Status: approved; D6 = Option B, M1.6 skipped (fully offline). M1.1 ✅ 2026-12-13; M1.2–M1.5 ✅ 2026-12-14. M1 complete.**
 > Part 1 answers your question about repository context and review quality, which decides D6. Part 2 is the M1 plan.
 
 ---
@@ -143,4 +143,18 @@ What was built differs from Part 1 §1.4 in these details, each a deliberate cho
 - **Fixtures:** 5 real public PRs (`tests/avivops/fixtures/github/`), captured with `gh api`: a rename with changes, a pure rename without a patch, an added and a removed module, an added PNG, and a `uv.lock` whose patch GitHub left out.
 - **Not mapped:** `previous_filename` of a renamed file (the engine's input has no field for it). The reviewer sees the new path only. It's used only in the binary marker.
 - **Open point (engine, not adapter):** a *modified* file with no patch and 0/0 lines is "binary or empty" and therefore mechanical under PLAN §3.1, so a modified native library (e.g. `.so`) would be skipped, though still listed. A test documents the current behaviour. Changing the rule is an engine decision for later.
+
+## Implementation notes (M1.5 — 2026-12-14)
+
+- **`render_review(output, *, head_sha, degraded, fallback, context_provenance, notes)`** and **`render_failure(*, head_sha, reference)`** in `avivops/render.py` return the comment body. `parse_marker(body)` returns the reviewed SHA from our hidden first line, `<!-- avivops:review v1 sha=… -->`, for M4's comment upsert. The marker only counts at the very start of a body, and M4 must also check that the comment's author is the App, because anyone can type that line.
+- **Layout:** marker → risk / complexity / confidence line → degraded and fallback warnings (quoted, up front) → why this risk level → architectural impact → numbered focus areas (`path` as code) → notes (from the adapter) → the reasoning trace folded in `<details>` → footer with the short SHA, the context provenance and a disclaimer.
+- **Untrusted model text:**
+  - `@mentions` and `#123`/`owner/repo#3`/`GH-7` references are broken with a zero-width space, so a review can't ping people or backlink into other issues;
+  - `<` is escaped, so the model can't open HTML or forge a second marker;
+  - inline links and images become plain text;
+  - each paragraph is written on one line, with a leading block character escaped, so model text can't fake headings, quotes, lists or rules.
+  Bare URLs still auto-link on GitHub (accepted). The head SHA must be 7–40 lowercase hex characters, or a `RenderError` is raised.
+- **Size:** each field is capped (reasoning 6,000, impact 3,000, focus area 1,000, trace line 500, note 500, provenance 1,000 characters). The trace absorbs the rest, with whole steps only and a "… N more steps not shown" line, so the body stays ≤ 60,000 characters (GitHub's limit is 65,536).
+- **`render_failure`** (architecture §8, fatal error): a short notice with a job reference and never the error text. It uses the same marker, so the next successful review replaces it.
+- **Golden file:** `tests/avivops/fixtures/rendered_sample_review.md` is the sample review exactly as users will see it. Paste it into a comment preview on GitHub to check how it looks.
 
