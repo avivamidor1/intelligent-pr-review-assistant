@@ -1,0 +1,24 @@
+# AvivOps image build context (M5.2, docs/avivops/phase-1/09-m5-plan.md, decision 3).
+# Allowlist: ignore everything, then re-include only what the Dockerfile needs. A new file in
+# the repository (a key, a dump, a local .env variant) never reaches the Docker daemon.
+# Order matters: the last matching line wins, so the exclusions below come after the
+# re-includes and also apply inside them.
+*
+
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+
+# Never in the context, even if the allowlist above is widened later.
+**/__pycache__
+**/*.py[oc]
+.env
+.env.*
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+langfuse/
+.venv
+.git
