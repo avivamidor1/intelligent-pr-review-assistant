@@ -30,7 +30,7 @@ flowchart LR
 | M0 | Baseline & decisions | ✅ | — |
 | M1 | Engine seam & pure adapters | ✅ ([05-m1-plan.md](05-m1-plan.md)) | — |
 | M2 | Service skeleton & webhook receiver | ✅ ([06-m2-plan.md](06-m2-plan.md)) | — |
-| M3 | GitHub App & GitHub client | ⬜ | GitHub App, test repo |
+| M3 | GitHub App & GitHub client | ✅ ([07-m3-plan.md](07-m3-plan.md)) | GitHub App, test repo |
 | M4 | Review pipeline + local end-to-end | ⬜ | smee.io channel, Anthropic key |
 | M5 | Containerisation | ⬜ | Docker (installed) |
 | M6 | GCP foundation & first GKE deploy | ⬜ | gcloud, APIs, cluster, Artifact Registry, Secret Manager |
@@ -99,10 +99,10 @@ M1 and M2 are independent and can be done in either order. M5 (Dockerfile) techn
 - **Objective:** AvivOps can authenticate as the App and as an installation, and call the endpoints it needs.
 - **Why:** the "real GitHub integration".
 - **Tasks:**
-  - **M3.1** *(you, external)* Create the GitHub App, test repository, install the App on it — see checklist §GitHub.
-  - **M3.2** `github_auth.py`: RS256 App JWT (iat −60 s, exp ≤ 10 min), installation token exchange, in-memory cache with early refresh. Add `PyJWT[crypto]`.
-  - **M3.3** `github_client.py`: get PR, list PR files (pagination via `Link`), get file content at ref (404 → None, size cap), list/create/update issue comments; retries with backoff for 5xx/429/secondary rate limits honouring `Retry-After`/`x-ratelimit-reset`; request timeouts; `User-Agent: AvivOps`.
-  - **M3.4** A local "dry-run" script: given installation ID + repo + PR number, fetch and print the adapted `PRInput` (no LLM, no comment).
+  - ✅ **M3.1** *(you, external; done 2026-12-14)* Create the GitHub App, test repository, install the App on it — see checklist §GitHub.
+  - ✅ **M3.2** *(done 2026-12-14)* `github_auth.py`: RS256 App JWT (iat −60 s, exp ≤ 10 min), installation token exchange, in-memory cache with early refresh. Add `PyJWT[crypto]`. As built: the JWT issuer is the App's **client ID** (GitHub's recommendation), and tokens are scoped to the job's repository.
+  - ✅ **M3.3** *(done 2026-12-14, as M3.3a request layer + M3.3b endpoints; the shared transport is `github_http.py`; a Git Trees call was added for D6)* `github_client.py`: get PR, list PR files (pagination via `Link`), get file content at ref (404 → None, size cap), list/create/update issue comments; retries with backoff for 5xx/429/secondary rate limits honouring `Retry-After`/`x-ratelimit-reset`; request timeouts; `User-Agent: AvivOps`.
+  - ✅ **M3.4** *(done 2026-12-14; also takes `--repo-id`, and `--context`)* A local "dry-run" script: given installation ID + repo + PR number, fetch and print the adapted `PRInput` (no LLM, no comment). Ran successfully against the test repository.
 - **Deliverables:** tested client; dry-run works against your test repo.
 - **Dependencies:** M2 (settings, logging), external App.
 - **External actions:** App creation, private key download, test repo — checklist G1–G7.

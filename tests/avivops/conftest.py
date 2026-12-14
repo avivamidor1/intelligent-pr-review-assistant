@@ -44,3 +44,35 @@ def signed() -> SignedRequest:
         return body, webhook_headers(body, **options)
 
     return build
+
+
+# ---------------------------------------------------------------------------
+# GitHub App test key (M3.2). Generated per test session; no key file is committed.
+# ---------------------------------------------------------------------------
+
+TEST_CLIENT_ID = "Iv23liTestClient0001"
+
+
+@pytest.fixture(scope="session")
+def rsa_key():
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture(scope="session")
+def rsa_pem(rsa_key) -> bytes:
+    from cryptography.hazmat.primitives import serialization
+
+    return rsa_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.TraditionalOpenSSL,  # what GitHub's downloaded .pem uses
+        serialization.NoEncryption(),
+    )
+
+
+@pytest.fixture
+def app_settings(rsa_key):
+    from avivops.settings import GitHubAppSettings, PrivateKey
+
+    return GitHubAppSettings(client_id=TEST_CLIENT_ID, private_key=PrivateKey(rsa_key))

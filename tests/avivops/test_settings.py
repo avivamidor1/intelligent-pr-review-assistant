@@ -1,13 +1,19 @@
-"""AvivOps M2.1: settings from the environment. Offline."""
+"""AvivOps M2.1 / M3.2: service and GitHub App settings from the environment. Offline."""
 
 from __future__ import annotations
 
 import pytest
+from conftest import TEST_CLIENT_ID
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
 from avivops.settings import (
     DEFAULT_DEDUPE_SIZE,
     DEFAULT_MAX_BODY_BYTES,
+    MAX_PRIVATE_KEY_FILE_BYTES,
     SettingsError,
+    load_github_app_settings,
     load_settings,
 )
 
@@ -86,3 +92,132 @@ def test_secret_never_in_repr() -> None:
     assert SECRET not in repr(settings)
     assert SECRET not in str(settings)
     assert SECRET not in settings.model_dump_json()
+
+
+# ---------------------------------------------------------------------------
+# GitHub App settings (M3.2)
+# ---------------------------------------------------------------------------
+
+ID_VAR = "AVIVOPS_GITHUB_APP_CLIENT_ID"
+KEY_VAR = "AVIVOPS_GITHUB_APP_PRIVATE_KEY_PATH"
+
+
+def _app_env(key_path, **overrides: str) -> dict[str, str]:
+    env = {ID_VAR: TEST_CLIENT_ID, KEY_VAR: str(key_path)}
+    env.update(overrides)
+    return env
+
+
+def _write(tmp_path, data: bytes, name: str = "app.pem"):
+    path = tmp_path / name
+    path.write_bytes(data)
+    return path
+
+
+def test_github_app_settings_load(tmp_path, rsa_pem: bytes) -> None:
+    app = load_github_app_settings(_app_env(_write(tmp_path, rsa_pem)))
+    assert app.client_id == TEST_CLIENT_ID
+    assert isinstance(app.private_key.get(), RSAPrivateKey)
+
+
+def test_github_app_key_path_expands_home(tmp_path, rsa_pem: bytes, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    _write(tmp_path, rsa_pem)
+    app = load_github_app_settings(_app_env("~/app.pem"))
+    assert isinstance(app.private_key.get(), RSAPrivateKey)
+
+
+def test_github_app_pkcs8_key_loads(tmp_path, rsa_key) -> None:
+    pem = rsa_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+    assert load_github_app_settings(_app_env(_write(tmp_path, pem))).client_id == TEST_CLIENT_ID
+
+
+@pytest.mark.parametrize("name", [ID_VAR, KEY_VAR])
+@pytest.mark.parametrize("missing", ["delete", "blank"])
+def test_github_app_variable_missing(tmp_path, rsa_pem: bytes, name: str, missing: str) -> None:
+    env = _app_env(_write(tmp_path, rsa_pem))
+    if missing == "delete":
+        del env[name]
+    else:
+        env[name] = "  "
+    with pytest.raises(SettingsError, match=name):
+        load_github_app_settings(env)
+
+
+@pytest.mark.parametrize("raw", ["Iv23 li", "Iv23li/abc", "x" * 101, "Iv23li\n"])
+def test_github_app_bad_client_id(tmp_path, rsa_pem: bytes, raw: str) -> None:
+    # A trailing newline is stripped like other whitespace, so it must still pass.
+    env = _app_env(_write(tmp_path, rsa_pem), **{ID_VAR: raw})
+    if raw.strip() == "Iv23li":
+        assert load_github_app_settings(env).client_id == "Iv23li"
+        return
+    with pytest.raises(SettingsError, match=ID_VAR):
+        load_github_app_settings(env)
+
+
+def _ec_pem() -> bytes:
+    return ec.generate_private_key(ec.SECP256R1()).private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+
+
+def _small_rsa_pem() -> bytes:
+    return rsa.generate_private_key(public_exponent=65537, key_size=1024).private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.NoEncryption(),
+    )
+
+
+def _encrypted_pem(rsa_key) -> bytes:
+    return rsa_key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.PKCS8,
+        serialization.BestAvailableEncryption(b"passphrase"),
+    )
+
+
+@pytest.mark.parametrize(
+    ("make", "message"),
+    [
+        (lambda key: b"not a key at all", "isn't an unencrypted PEM private key"),
+        (lambda key: b"", "isn't an unencrypted PEM private key"),
+        (_encrypted_pem, "isn't an unencrypted PEM private key"),
+        (lambda key: _ec_pem(), "isn't an RSA key"),
+        (lambda key: _small_rsa_pem(), "shorter than 2048 bits"),
+        (lambda key: b"x" * (MAX_PRIVATE_KEY_FILE_BYTES + 1), "too large"),
+    ],
+    ids=["garbage", "empty", "encrypted", "ec", "rsa-1024", "too-large"],
+)
+def test_github_app_bad_key_file(tmp_path, rsa_key, make, message: str) -> None:
+    with pytest.raises(SettingsError, match=KEY_VAR) as info:
+        load_github_app_settings(_app_env(_write(tmp_path, make(rsa_key))))
+    assert message in str(info.value)
+    # No chained parser error is shown with it (its message could quote the file).
+    error = info.value
+    assert error.__cause__ is None
+    assert error.__context__ is None or error.__suppress_context__
+
+
+def test_github_app_key_file_missing(tmp_path) -> None:
+    with pytest.raises(SettingsError, match=KEY_VAR):
+        load_github_app_settings(_app_env(tmp_path / "nope.pem"))
+
+
+def test_github_app_key_path_is_a_directory(tmp_path) -> None:
+    with pytest.raises(SettingsError, match=KEY_VAR):
+        load_github_app_settings(_app_env(tmp_path))
+
+
+def test_github_app_key_never_shown(tmp_path, rsa_pem: bytes) -> None:
+    app = load_github_app_settings(_app_env(_write(tmp_path, rsa_pem)))
+    body = rsa_pem.decode().splitlines()[1]  # a line of the key's base64 body
+    for text in (repr(app), str(app), repr(app.private_key), str(app.private_key)):
+        assert "BEGIN" not in text and body not in text
+    assert "<redacted>" in repr(app.private_key)
