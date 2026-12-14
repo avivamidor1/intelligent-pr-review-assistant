@@ -134,3 +134,12 @@ That's roughly ₪25–30/month at an assumed ~₪3.6/$ (exchange rate not check
 
 ## Out of scope
 CI/CD, Workload Identity Federation, digest pinning (M8); E2E in CI (M9); alerts, uptime check, SSL policy, resource tuning (M10); Gateway API (Phase 2 backlog); multiple replicas (D3).
+
+---
+
+## Implementation notes
+
+### M7.1: budget, kubectl and static IP (2026-12-14, you)
+- **Budget:** kept at **₪70/month** (your choice; ₪85 was the suggested maximum for December). December is expected around ₪60–65, so the 90%/100% alerts may fire this month.
+- **kubectl:** you verified v1.36.7 (from the Google Cloud SDK) in your terminal. The shell I run in resolves `/opt/homebrew/bin/kubectl` v1.37.4. Both are within ±1 of the 1.36.6 server, so the M6 skew issue is resolved. The old 1.34 at `/usr/local/bin` (Docker Desktop's) is still on `PATH`, behind both.
+- **Static IP (C8):** `avivops-ip` = **`34.117.122.90`** (not secret): global, `EXTERNAL`, IPv4, Premium tier, created 2026-12-14 15:49 UTC. Status `RESERVED` with no users, so it bills $0.01/h until the Ingress attaches it in M7.4.
