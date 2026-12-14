@@ -311,18 +311,18 @@ Auth model in Phase 1: **there are no AvivOps user accounts.** GitHub is the ide
 | Duplicate delivery ID | `200` "duplicate", not re-enqueued |
 | Queue full | `503` → visible as failed delivery in GitHub; can be redelivered |
 | Newer push while a job for the same PR is queued | Older queued job replaced (coalescing) |
-| Newer push while a job is running | Running job finishes; before posting it re-checks the PR head SHA and skips posting if stale (the newer job will post) |
+| Newer push while a job is running | The running job is flagged as superseded: it stops before the engine if it hasn't reached it, and otherwise finishes and skips posting; before posting it also re-checks the PR head SHA (the newer job will post). *(M4)* |
 | GitHub API 5xx / 429 / secondary rate limit | Bounded retries with backoff, honouring `Retry-After`; then job fails and is logged |
 | GitHub API 404 (PR deleted, App uninstalled) | Job dropped, logged |
 | Patch missing for a file (too large/binary) | Engine treats it as malformed → complex path, confidence capped (existing) |
 | Huge PR (> 3000 files, API limit) | Review what the API returns; comment states the limit |
 | Engine degraded / fallback | Post the review with a visible "degraded"/"rule-based fallback" note |
-| Engine fatal (e.g. Anthropic 401, bug) | Post a short "AvivOps could not review this PR" comment with the job ID; log the error with stack trace |
+| Engine fatal (e.g. Anthropic 401, bug) | Post a short "AvivOps could not review this commit" comment with the job ID, marked `state=failed` so the same commit is retried later; log the error type and stack frames, never the message (it can quote PR content) *(M4)* |
 | Comment post fails | Retry; if it still fails, log with severity ERROR (review is lost; next push retries) |
 | Pod SIGTERM (deploy, eviction) | Stop accepting (readiness → fail), drain in-flight jobs up to grace period; queued jobs lost (Phase 1 limitation, D3) |
 | Missing/invalid configuration at startup | Process exits immediately → pod CrashLoopBackOff, visible in `kubectl` and logs (fail fast) |
 
-Every job has a hard overall timeout (e.g. 10 minutes) so a stuck call cannot occupy a worker forever.
+Every job has an overall deadline (`AVIVOPS_JOB_TIMEOUT_S`, 10 minutes by default). *As built in M4:* it's checked between the job's steps; Python can't stop a thread, so a running engine call isn't interrupted and is bounded by the Anthropic SDK's own timeouts and retries. Isolating the engine (a subprocess or a separate worker Deployment) belongs to the Phase 2 durable-queue work.
 
 ---
 

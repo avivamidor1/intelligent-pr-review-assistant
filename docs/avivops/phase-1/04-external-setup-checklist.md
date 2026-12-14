@@ -19,14 +19,14 @@ Legend — **When:** *Now* = before/at M0–M3 · *Later* = the milestone named.
 |---|---|---|---|---|---|---|
 | G1 | Create a **test repository**, e.g. `avivops-sandbox` (private is fine), with a README and a small Python file | github.com → New repository | Safe place for local and automated E2E tests | Repo name *(not secret)* | M3.4, M4.4, M9 | Now (M3) |
 | G2 | Generate a **webhook secret** locally: `openssl rand -hex 32 > ~/.avivops/webhook_secret` | Your terminal | GitHub signs every delivery with it; we verify the signature | Webhook secret **(secret)** | M2 tests use a fake one; real one from M3 | Now (M3) |
-| G3 | Create a **smee.io channel** | https://smee.io → "Start a new channel" | Forwards GitHub webhooks to your laptop during development (GitHub can't reach `localhost`) | Smee URL *(treat as semi-secret: anyone with it can read your deliveries)* | M4.4 | M3/M4 |
+| G3 | Create a **smee.io channel** | https://smee.io → "Start a new channel" | Forwards GitHub webhooks to your laptop during development (GitHub can't reach `localhost`) | Smee URL *(treat as semi-secret: anyone with it can read your deliveries)* | M4.4 | Done (M4) |
 | G4 | **Register the GitHub App** "AvivOps" (name must be globally unique; e.g. `avivops-<yourname>`) | github.com → Settings → Developer settings → GitHub Apps → New GitHub App | The integration and onboarding mechanism (D2) | App ID, App slug, Client ID *(not secret)* | M3 | Now (M3) |
 | G4a | · Homepage URL: your domain (or the repo URL for now) | same form | Required field | — | — | — |
 | G4b | · **Webhook**: Active ✔; URL = smee URL (G3) for now, later `https://api.avivops.com/webhooks/github`; Secret = contents of G2 | same form | Where events go and how they're signed | — | M4, M7.4 | — |
 | G4c | · **Repository permissions**: *Pull requests: Read and write* (read PR + files, write comments); *Contents: Read-only* (read `.avivops/context.md` at base ref); *Metadata: Read-only* (mandatory, auto-selected). **Nothing else.** | same form | Least privilege | — | M3 | — |
 | G4d | · **Subscribe to events**: ✔ *Pull request* only (installation events are delivered automatically) | same form | Triggers | — | M2.3 | — |
 | G4e | · **Where can this GitHub App be installed?** → *Any account* (amended 2026-12-13, so your partner can install it). Cost protection = the account allowlist (G11) | same form | Partner installs; allowlist blocks everyone else | — | M2.3 | — |
-| G11 | Collect the **numeric account IDs** to allow: `gh api users/<login> --jq .id` for you and your partner (and orgs, if you install on one) | Your terminal | `AVIVOPS_ALLOWED_ACCOUNT_IDS` (deny by default) | IDs *(not secret)* | M2.3, M4 | Now (M2) |
+| G11 | Collect the **numeric account IDs** to allow: `gh api users/<login> --jq .id` for you and your partner (and orgs, if you install on one) | Your terminal | `AVIVOPS_ALLOWED_ACCOUNT_IDS` (deny by default) | IDs *(not secret)* | M2.3, M4 | Done (M4) |
 | G4f | · Leave "Callback URL", "Request user authorization (OAuth) during installation", "Device flow" **off/empty**. Optional *Setup URL*: `https://api.avivops.com/github/setup` once M7 is done | same form | We don't act as users; no login needed | — | M7 | — |
 | G5 | **Generate a private key** for the App and move the downloaded `.pem` to `~/.avivops/github-app.pem` (`chmod 600`) | App settings → General → Private keys → Generate | Signs the App JWT to obtain installation tokens | Private key **(highly secret)** | M3.2 | Now (M3) |
 | G6 | **Install the App** on the test repo only ("Only select repositories") | App settings → Install App | Registers the repo; produces the installation | Installation ID *(not secret; visible in the URL after install)* | M3.4 | Now (M3) |
@@ -131,7 +131,7 @@ Docs: GitHub Actions variables — https://docs.github.com/en/actions/learn-gith
 | Service | Status | Why / why not |
 |---|---|---|
 | **Anthropic** | **Mandatory** | The engine's LLM |
-| **smee.io** | Mandatory for local dev (free) | Webhook forwarding to localhost; needs Node.js (`npx smee-client`). Never used in production |
+| **smee.io** | Mandatory for local dev (free) | Webhook forwarding to localhost; needs Node.js. Run the service with `uv run --env-file .env uvicorn avivops.app:app --port 8000` (without `JEV_API_KEY`, D13), then `npx smee-client --url <smee URL> --target http://127.0.0.1:8000/webhooks/github`. Never used in production |
 | **Jev (TypeSafe)** | Optional, **off** in Phase 1 | Second data processor; saves only cents (D13) |
 | **Langfuse** | Optional, dev only | Holds full diffs; production use needs a data decision |
 | Cloud DNS | Optional | Only if you want DNS hosted in GCP |

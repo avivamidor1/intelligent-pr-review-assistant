@@ -12,6 +12,7 @@
 | [05-m1-plan.md](05-m1-plan.md) | Repository context vs. review quality (D6 options), and the M1 plan (Step B) |
 | [06-m2-plan.md](06-m2-plan.md) | The M2 plan (Step B) and implementation notes: service skeleton & webhook receiver |
 | [07-m3-plan.md](07-m3-plan.md) | The M3 plan (Step B): GitHub App auth, GitHub client, dry-run |
+| [08-m4-plan.md](08-m4-plan.md) | The M4 plan (Step B), implementation notes and local E2E results: review pipeline |
 
 ---
 
@@ -70,7 +71,8 @@ Only the first two block anything; the rest have a default.
 - ✅ **M1 done** ([05-m1-plan.md](05-m1-plan.md)): the project context is a per-review input (M1.1), a generic default context (M1.2), the repository-context builder (M1.3), the GitHub PR adapter (M1.4) and the PR comment renderer (M1.5), all offline and tested. M1.6 skipped.
 - ✅ **M2 done** ([06-m2-plan.md](06-m2-plan.md)): FastAPI service (`uv run uvicorn avivops.app:app`) with validated env settings and JSON logs (M2.1), webhook size/signature/header checks (M2.2), event filter and the deny-by-default account allowlist on `repository.owner.id` (M2.3), delivery dedupe and the `JobQueue` seam with a recording stub (M2.4). New runtime dependencies: `fastapi`, `uvicorn`; dev: `httpx2`. 351 offline tests pass.
 - ✅ **M3 done** ([07-m3-plan.md](07-m3-plan.md)): GitHub App settings and auth (client-ID JWT, installation tokens scoped to one repository, cached; M3.2), the shared GitHub transport with retries, rate limits and typed errors (M3.3a), the endpoints the review job needs (M3.3b) and a dry-run command, run successfully against the test repository (M3.4). New runtime dependency: `PyJWT[crypto]`. 537 offline tests pass. External items G1, G2, G4–G7 done.
-- Next: **M4**, the review pipeline and the local end-to-end run through smee.io (needs Step B planning). It needs G3 (smee channel, set as the App's webhook URL), G11 (allowlist IDs in `.env`) and an Anthropic key in `.env`.
+- ✅ **M4 done** ([08-m4-plan.md](08-m4-plan.md)): the worker queue (bounded, per-PR coalescing, one job per PR, superseded flag, graceful drain; M4.1), the review job (GitHub → adapter → engine → renderer → one PR comment, updated in place; failures mapped per §8; M4.2), the service wiring (App settings and Anthropic key loaded at startup, fail fast) with integration tests (M4.3), and a local end-to-end run through smee.io on `avivamidor1/avivops-sandbox` PR #2 (M4.4). No new dependencies. 626 offline tests pass. External items G3 and G11 done; GitHub confirmed to fill `performed_via_github_app.client_id` on our comments.
+- Next: **M5**, containerisation (needs Step B planning). Nothing external beyond Docker.
 - In parallel, at your own pace: D2 (confirm who hosts DNS for `avivops.com`).
 
 ## Git and session workflow (from M2 on, decided 2026-12-14)

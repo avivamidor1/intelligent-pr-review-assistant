@@ -1,6 +1,6 @@
 # 08 — M4 plan (Step B): review pipeline + local end-to-end
 
-> Written 2026-12-14 · **Status: approved 2026-12-14, with all 8 decisions (decision 6: option a, cost and route logging deferred to M10).**
+> Written 2026-12-14 · **Status: approved 2026-12-14, with all 8 decisions (decision 6: option a, cost and route logging deferred to M10). M4.0–M4.5 ✅ 2026-12-14. M4 complete.** Implementation notes and E2E results at the end.
 > Branch: `avivops/m4-review-pipeline` (from `main` at `a85dfb2`).
 
 ## Goal
@@ -119,6 +119,30 @@ Docker (M5) · readiness probe and `terminationGracePeriodSeconds` (M6, the drai
 - **`performed_via_github_app` on our own comments** (decision 2): to be confirmed live in M4.4.
 - **Lost reviews on restart** (D3 limitation, accepted): waiting jobs are dropped at shutdown; the next push or a manual redelivery retries.
 - **smee.io is a third-party relay** that sees your test repository's deliveries during development; it's never used in production (M7 switches to the real URL).
+
+
+---
+
+## Implementation notes (M4.1–M4.3 — 2026-12-14)
+
+What was built differs from, or adds to, the plan above in these details:
+
+- **`WorkerQueue`** (M4.1, `queue.py`): waiting jobs are keyed by (repository ID, PR number) in an ordered map, so a replacement keeps the old job's place in line. A running job is flagged as superseded only when the newer job has a **different** head SHA (a redelivery of the same commit doesn't cancel it; the later job then finds `already_reviewed`). Workers are daemon threads named `avivops-worker-N`. `submit` wakes all waiters (`notify_all`), because a single `notify` could wake a thread that can't take the job. `wait_until_idle(timeout)` exists for tests. A crashing job is logged as `job crashed` and the worker carries on (the broad `except` is marked `noqa: BLE001`).
+- **Settings:** `AVIVOPS_WORKERS` 1–8 (2), `AVIVOPS_QUEUE_SIZE` 1–1,000 (20), `AVIVOPS_JOB_TIMEOUT_S` 60–3,600 (600), `AVIVOPS_DRAIN_TIMEOUT_S` 0–600 (90). An out-of-range value names the variable and its range (bounds aren't secret).
+- **`error_fields(exc)`** in `logging.py`: `error_type` + `stack` (up to 30 innermost frames as `file:line in function`), never the message and never `exc_info`. New log fields: `replaced_job_id`, `queued`, `running`, `workers`, `dropped`, `error_type`, `stack`, `comment_id`, `risk_level`, `degraded`.
+- **`ReviewRunner`** (M4.2, `review_job.py`): the outcomes are `full`, `degraded`, `fallback`, `skipped` (`pr_closed`, `draft`, `stale`, `repository_mismatch`, `already_reviewed`, `superseded`, `not_found`), `fatal`, `github_error`, `adapter_error`, `timeout`; one `review job finished` line per job. The repository check uses the base repository's **ID** (names can change). `fetch_context` moved here from the dry-run, which now imports it.
+- **Marker** (decision 1): a failure notice starts with `<!-- avivops:review v1 sha=… state=failed -->`; `parse_marker` returns `Marker(sha, failed)`.
+- **Engine thread-safety** (risk): the engine keeps no per-review state between runs (the risk agent's tools get their data through `ToolRuntime`; the one `@cache` is a pure glob → regex helper). `tests/test_pipeline.py` holds six reviews on one compiled graph at a barrier and checks each keeps its own PR and context. So `AVIVOPS_WORKERS=2` stays the default.
+- **Service wiring** (M4.3, `app.py`): `create_app(settings, queue, *, app_settings, engine, transport, env)`. With a `queue` injected (M2's `RecordingJobQueue`), no pipeline is built, which is what the M2 receiver tests now do. Otherwise startup needs the App settings and `ANTHROPIC_API_KEY`; the graph is built once and `build_graph().invoke` is the engine. Shutdown runs the drain with `asyncio.to_thread`, then closes the HTTP client. A `JEV_API_KEY` in the environment is a startup warning.
+- **Running it locally:** `uv run --env-file .env uvicorn avivops.app:app --port 8000`. If your `.env` holds `JEV_API_KEY` for the CLI, start it without that variable (D13); M4.4 did so with a short `python -c` wrapper that loads `.env` and removes it.
+- **Tests:** 626 pass (89 new in M4), all offline: the queue (events, no sleeps), the job against a fake GitHub and a fake engine, and the real app + queue + job (`test_service_flow.py`). Lint: `ruff check src/avivops tests/avivops` is clean.
+
+### Known limitations (carried forward)
+- **The job deadline is cooperative** (decision 3): a running engine call isn't interrupted; it's bounded by the Anthropic SDK's own timeouts and retries.
+- **Waiting jobs are lost on restart** (D3); the next push or a manual redelivery retries.
+- **A review whose comment fails to post is lost** (§8); the next push retries.
+- **Cost and route are not logged** (decision 6, deferred to M10).
+- The drain timeout (90 s) needs `terminationGracePeriodSeconds` above it in M6.
 
 ---
 

@@ -31,7 +31,7 @@ flowchart LR
 | M1 | Engine seam & pure adapters | ✅ ([05-m1-plan.md](05-m1-plan.md)) | — |
 | M2 | Service skeleton & webhook receiver | ✅ ([06-m2-plan.md](06-m2-plan.md)) | — |
 | M3 | GitHub App & GitHub client | ✅ ([07-m3-plan.md](07-m3-plan.md)) | GitHub App, test repo |
-| M4 | Review pipeline + local end-to-end | ⬜ | smee.io channel, Anthropic key |
+| M4 | Review pipeline + local end-to-end | ✅ ([08-m4-plan.md](08-m4-plan.md)) | smee.io channel, Anthropic key |
 | M5 | Containerisation | ⬜ | Docker (installed) |
 | M6 | GCP foundation & first GKE deploy | ⬜ | gcloud, APIs, cluster, Artifact Registry, Secret Manager |
 | M7 | Domain, Ingress & HTTPS | ⬜ | DNS record at your DNS provider |
@@ -115,10 +115,10 @@ M1 and M2 are independent and can be done in either order. M5 (Dockerfile) techn
 - **Objective:** opening or updating a PR in the test repo produces an AvivOps comment, with the service running on your laptop.
 - **Why:** proves the full product loop before any cloud work — cloud debugging is slower and costlier.
 - **Tasks:**
-  - **M4.1** `queue.py`: bounded queue, N worker threads, per-PR coalescing, job timeout, graceful drain on shutdown (FastAPI lifespan).
-  - **M4.2** `review_job.py`: token → PR → stale/closed checks → files → context file (base ref) → adapter → `build_graph().invoke` → render → stale check → upsert comment; outcome mapping (full/degraded/fallback/fatal).
-  - **M4.3** Integration tests: fake GitHub (MockTransport) + fake engine; verify comment create vs update, stale-skip, fatal-notice, coalescing.
-  - **M4.4** Local E2E: smee.io forwards the App's webhooks to `localhost`; open, push to, and reopen a PR in the test repo.
+  - ✅ **M4.1** *(done 2026-12-14)* `queue.py`: `WorkerQueue` — bounded waiting jobs, N worker threads, per-PR coalescing, one job per PR at a time, a superseded flag for the running job, graceful drain on shutdown (FastAPI lifespan). The job timeout is a cooperative deadline checked by the job (M4.2).
+  - ✅ **M4.2** *(done 2026-12-14)* `review_job.py`: token → PR → stale/closed checks → our comment (App author + marker) → files → context (base commit) → adapter → `build_graph().invoke` → render → stale check → upsert comment; outcome mapping (full/degraded/fallback/fatal and the skips). Failure notices carry `state=failed`, so a failed commit is retried.
+  - ✅ **M4.3** *(done 2026-12-14; also the service wiring: App settings and Anthropic key loaded at startup, fail fast)* Integration tests: fake GitHub (MockTransport) + fake engine through the real app; comment create vs update, stale-skip, fatal-notice, coalescing.
+  - ✅ **M4.4** *(done 2026-12-14; results in [08-m4-plan.md](08-m4-plan.md))* Local E2E: smee.io forwarded the App's webhooks to `localhost`; opened, pushed to, double-pushed and reopened a PR in the test repo; an invalid Anthropic key produced the failure notice.
 - **Deliverables:** working local service; recorded demo of a real comment.
 - **Dependencies:** M1, M3.
 - **External actions:** smee.io channel; temporarily set the App webhook URL to the smee URL; Anthropic key in local `.env`.
