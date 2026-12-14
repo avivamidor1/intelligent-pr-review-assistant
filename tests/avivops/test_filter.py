@@ -207,7 +207,7 @@ def client() -> Iterator[TestClient]:
 @pytest.mark.parametrize(
     ("event", "name", "status", "expected"),
     [
-        ("pull_request", "pull_request.opened", 202, {"status": "accepted"}),
+        ("pull_request", "pull_request.opened", 202, {"status": "queued"}),
         ("pull_request", "pull_request.closed", 200, {"status": "ignored", "reason": "unsupported_action"}),
         ("pull_request", "pull_request.opened.draft", 200, {"status": "ignored", "reason": "draft"}),
         ("ping", "ping", 200, {"status": "logged"}),
@@ -225,7 +225,9 @@ def test_route_responses(
 ) -> None:
     body, headers = signed(load(name), event=event)
     response = client.post("/webhooks/github", content=body, headers=headers)
-    assert (response.status_code, response.json()) == (status, expected)
+    data = response.json()
+    data.pop("job_id", None)  # random; checked in test_webhook_flow.py
+    assert (response.status_code, data) == (status, expected)
 
 
 def test_route_with_empty_allowlist(signed: SignedRequest) -> None:
@@ -247,7 +249,7 @@ def test_route_logs_metadata_not_content(
             client.post("/webhooks/github", content=body, headers=headers)
     finally:
         logger.removeHandler(caplog.handler)
-    [record] = [r for r in caplog.records if r.getMessage() == "webhook accepted"]
+    [record] = [r for r in caplog.records if r.getMessage() == "webhook queued"]
     assert (record.delivery_id, record.repo, record.pr, record.head_sha) == (
         "d-77",
         "avivops-test/review-sandbox",

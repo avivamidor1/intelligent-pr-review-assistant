@@ -1,4 +1,4 @@
-"""The AvivOps web service (M2.1): `uv run uvicorn avivops.app:app`.
+"""The AvivOps web service (M2): `uv run uvicorn avivops.app:app`.
 
 Design: docs/avivops/phase-1/02-architecture.md (D1, §8) and 06-m2-plan.md.
 
@@ -6,6 +6,10 @@ Settings are loaded in the lifespan, not at import: importing this module never 
 environment variables, and a bad configuration still stops the process at startup, because
 Uvicorn exits when the lifespan's startup fails. Tests pass their own `Settings` to
 `create_app`, so they never depend on the developer's shell.
+
+`POST /webhooks/github` (06-m2-plan.md, "Request flow"): size → signature → headers/JSON →
+dedupe → filter and allowlist → queue. The delivery ID is claimed before the filter, so a
+repeated delivery is answered "duplicate" whatever it is, and released again only on 503.
 """
 
 from __future__ import annotations
@@ -17,18 +21,28 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from avivops.logging import configure_logging, get_logger
+from avivops.queue import (
+    DeliveryDedupe,
+    JobQueue,
+    QueueFull,
+    RecordingJobQueue,
+    ReviewJob,
+)
 from avivops.settings import Settings, load_settings, log_level_number
 from avivops.webhooks import WebhookRejected, classify, delivery_id_for_log, receive
 
 log = get_logger("app")
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, queue: JobQueue | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         loaded = settings if settings is not None else load_settings()
         configure_logging(log_level_number(loaded))
         app.state.settings = loaded
+        app.state.dedupe = DeliveryDedupe(loaded.dedupe_size)
+        # M4 replaces the recording stub with the worker queue (architecture D3).
+        app.state.queue = queue if queue is not None else RecordingJobQueue()
         count = len(loaded.allowed_account_ids)
         if count:
             log.info("service starting", extra={"allowed_accounts": count})
@@ -76,6 +90,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 {"status": "rejected", "reason": rejected.reason},
                 status_code=rejected.status_code,
             )
+        dedupe: DeliveryDedupe = request.app.state.dedupe
+        if not dedupe.claim(delivery.delivery_id):
+            log.info(
+                "webhook duplicate",
+                extra={
+                    "delivery_id": delivery.delivery_id,
+                    "event": delivery.event,
+                    "outcome": "duplicate",
+                    "status": 200,
+                },
+            )
+            return JSONResponse({"status": "duplicate"}, status_code=200)
+
         decision = classify(delivery, settings.allowed_account_ids)
         extra = {"delivery_id": delivery.delivery_id, "event": delivery.event} | decision.log
 
@@ -89,9 +116,25 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
             return JSONResponse({"status": "ignored", "reason": decision.reason}, status_code=200)
 
-        # M2.4 adds the dedupe and the queue.
-        log.info("webhook accepted", extra=extra | {"outcome": "accepted", "status": 202})
-        return JSONResponse({"status": "accepted"}, status_code=202)
+        assert decision.target is not None
+        job = ReviewJob.create(delivery.delivery_id, decision.target)
+        job_queue: JobQueue = request.app.state.queue
+        try:
+            job_queue.submit(job)
+        except QueueFull:
+            # Not recorded as handled: a redelivery with the same ID must be accepted.
+            dedupe.release(delivery.delivery_id)
+            log.warning(
+                "webhook rejected: queue full",
+                extra=extra | {"outcome": "rejected", "reason": "queue_full", "status": 503},
+            )
+            return JSONResponse({"status": "rejected", "reason": "queue_full"}, status_code=503)
+
+        log.info(
+            "webhook queued",
+            extra=extra | {"job_id": job.job_id, "outcome": "queued", "status": 202},
+        )
+        return JSONResponse({"status": "queued", "job_id": job.job_id}, status_code=202)
 
     return app
 
