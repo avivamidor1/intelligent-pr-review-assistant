@@ -13,10 +13,12 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from avivops.logging import configure_logging, get_logger
 from avivops.settings import Settings, load_settings, log_level_number
+from avivops.webhooks import WebhookRejected, delivery_id_for_log, receive
 
 log = get_logger("app")
 
@@ -51,6 +53,35 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.post("/webhooks/github")
+    async def github_webhook(request: Request) -> JSONResponse:
+        settings: Settings = request.app.state.settings
+        try:
+            delivery = await receive(
+                request,
+                secret=settings.webhook_secret.get_secret_value().encode(),
+                max_bytes=settings.max_body_bytes,
+            )
+        except WebhookRejected as rejected:
+            log.warning(
+                "webhook rejected",
+                extra={
+                    "delivery_id": delivery_id_for_log(request),
+                    "status": rejected.status_code,
+                    "reason": rejected.reason,
+                },
+            )
+            return JSONResponse(
+                {"status": "rejected", "reason": rejected.reason},
+                status_code=rejected.status_code,
+            )
+        # M2.3 adds the event filter and the allowlist, M2.4 the dedupe and the queue.
+        log.info(
+            "webhook accepted",
+            extra={"delivery_id": delivery.delivery_id, "event": delivery.event, "status": 202},
+        )
+        return JSONResponse({"status": "accepted"}, status_code=202)
 
     return app
 
