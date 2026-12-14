@@ -29,7 +29,7 @@ flowchart LR
 |---|---|---|---|
 | M0 | Baseline & decisions | ✅ | — |
 | M1 | Engine seam & pure adapters | ✅ ([05-m1-plan.md](05-m1-plan.md)) | — |
-| M2 | Service skeleton & webhook receiver | ⬜ | — |
+| M2 | Service skeleton & webhook receiver | ✅ ([06-m2-plan.md](06-m2-plan.md)) | — |
 | M3 | GitHub App & GitHub client | ⬜ | GitHub App, test repo |
 | M4 | Review pipeline + local end-to-end | ⬜ | smee.io channel, Anthropic key |
 | M5 | Containerisation | ⬜ | Docker (installed) |

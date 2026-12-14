@@ -1,0 +1,33 @@
+{
+  "action": "added",
+  "installation": {
+    "id": 55501,
+    "account": {
+      "login": "avivops-test",
+      "id": 101,
+      "node_id": "U_kgDOAAAAZQ",
+      "type": "User",
+      "site_admin": false,
+      "html_url": "https://github.com/avivops-test"
+    },
+    "app_id": 4242
+  },
+  "repository_selection": "selected",
+  "repositories_added": [
+    {
+      "id": 900002,
+      "name": "second",
+      "full_name": "avivops-test/second",
+      "private": false
+    }
+  ],
+  "repositories_removed": [],
+  "sender": {
+    "login": "avivops-test",
+    "id": 101,
+    "node_id": "U_kgDOAAAAZQ",
+    "type": "User",
+    "site_admin": false,
+    "html_url": "https://github.com/avivops-test"
+  }
+}

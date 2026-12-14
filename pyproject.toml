@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.7.0",
+    "fastapi>=0.168.0",
     "httpx>=0.28.1",
     "langchain>=1.4.9",
     "langchain-anthropic>=1.7.10",
@@ -17,6 +18,7 @@ dependencies = [
     "pydantic>=2.14.2",
     "python-dotenv>=1.2.4",
     "regex>=2026.1.15",
+    "uvicorn>=0.56.0",
 ]
 
 [project.scripts]
@@ -34,6 +36,7 @@ module-name = ["agent_workflow", "avivops"]
 
 [dependency-groups]
 dev = [
+    "httpx2>=2.18.1",
     "langfuse>=5.2.0",
     "pytest>=9.2.0",
     "ruff>=0.17.7",

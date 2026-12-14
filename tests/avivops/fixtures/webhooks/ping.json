@@ -1,0 +1,21 @@
+{
+  "zen": "Keep it logically awesome.",
+  "hook_id": 123456,
+  "hook": {
+    "type": "App",
+    "id": 123456,
+    "active": true,
+    "events": [
+      "pull_request"
+    ],
+    "app_id": 4242
+  },
+  "sender": {
+    "login": "avivops-test",
+    "id": 101,
+    "node_id": "U_kgDOAAAAZQ",
+    "type": "User",
+    "site_admin": false,
+    "html_url": "https://github.com/avivops-test"
+  }
+}
