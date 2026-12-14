@@ -159,14 +159,6 @@ def test_no_job_when_account_not_allowed(signed: SignedRequest) -> None:
         assert queue.jobs == []
 
 
-def test_default_queue_is_the_recording_stub(signed: SignedRequest) -> None:
-    app = create_app(_settings())
-    with TestClient(app) as client:
-        assert _send(client, signed, "pull_request.opened").status_code == 202
-        assert isinstance(app.state.queue, RecordingJobQueue)
-        assert len(app.state.queue.jobs) == 1
-
-
 def test_logs_of_a_full_flow_hold_no_secret_or_content(
     client: TestClient, signed: SignedRequest, caplog: pytest.LogCaptureFixture
 ) -> None:

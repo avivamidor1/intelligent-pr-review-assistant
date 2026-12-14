@@ -11,6 +11,7 @@ from conftest import TEST_SECRET, SignedRequest, signature, webhook_headers
 from fastapi.testclient import TestClient
 
 from avivops.app import create_app
+from avivops.queue import RecordingJobQueue
 from avivops.settings import Settings
 from avivops.webhooks import WebhookRejected, verify_signature
 
@@ -24,7 +25,7 @@ def client() -> Iterator[TestClient]:
     settings = Settings(
         webhook_secret=TEST_SECRET, allowed_account_ids=frozenset({101}), max_body_bytes=LIMIT
     )
-    with TestClient(create_app(settings)) as test_client:
+    with TestClient(create_app(settings, RecordingJobQueue())) as test_client:
         yield test_client
 
 

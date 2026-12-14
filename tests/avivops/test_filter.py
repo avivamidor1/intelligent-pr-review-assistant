@@ -14,6 +14,7 @@ from conftest import TEST_SECRET, SignedRequest
 from fastapi.testclient import TestClient
 
 from avivops.app import create_app
+from avivops.queue import RecordingJobQueue
 from avivops.settings import Settings
 from avivops.webhooks import Delivery, classify
 
@@ -200,7 +201,7 @@ def test_ping_is_logged() -> None:
 @pytest.fixture
 def client() -> Iterator[TestClient]:
     settings = Settings(webhook_secret=TEST_SECRET, allowed_account_ids=ALLOWED)
-    with TestClient(create_app(settings)) as test_client:
+    with TestClient(create_app(settings, RecordingJobQueue())) as test_client:
         yield test_client
 
 
@@ -232,7 +233,7 @@ def test_route_responses(
 
 def test_route_with_empty_allowlist(signed: SignedRequest) -> None:
     settings = Settings(webhook_secret=TEST_SECRET, allowed_account_ids=frozenset())
-    with TestClient(create_app(settings)) as client:
+    with TestClient(create_app(settings, RecordingJobQueue())) as client:
         body, headers = signed(load("pull_request.opened"))
         response = client.post("/webhooks/github", content=body, headers=headers)
     assert (response.status_code, response.json()["reason"]) == (200, "account_not_allowed")
