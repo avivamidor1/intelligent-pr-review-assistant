@@ -6,6 +6,9 @@ binds all interfaces and runs the same app as `uvicorn avivops.app:app`. It's st
 exec form, with no shell in between, so SIGTERM reaches Uvicorn and the app's lifespan
 shutdown drains the worker queue.
 
+Uvicorn's own log lines use the service's JSON format on stdout (M6.2,
+`avivops.logging.uvicorn_log_config`), so Cloud Logging parses them like ours.
+
 Everything else stays in the app: settings, the fail-fast startup checks and the drain all
 live in its lifespan. Local runs without a container are unchanged
 (`uv run --env-file .env uvicorn avivops.app:app --port 8000`).
@@ -19,6 +22,8 @@ from collections.abc import Callable, Mapping
 from typing import Any
 
 import uvicorn
+
+from avivops.logging import uvicorn_log_config
 
 APP = "avivops.app:app"
 HOST = "0.0.0.0"  # inside a container; the port is published, or not, by the runtime
@@ -52,7 +57,7 @@ def main(
     except PortError as exc:
         print(f"avivops: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
-    run(APP, host=HOST, port=port)
+    run(APP, host=HOST, port=port, log_config=uvicorn_log_config())
 
 
 if __name__ == "__main__":

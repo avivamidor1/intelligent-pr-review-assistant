@@ -1,5 +1,6 @@
 """AvivOps M5.1: the container entrypoint `python -m avivops` (PORT handling). Offline:
-Uvicorn is replaced by a recorder, so no server starts."""
+Uvicorn is replaced by a recorder, so no server starts. Uvicorn's log config (M6.2) is
+tested in test_uvicorn_logging.py."""
 
 from __future__ import annotations
 
@@ -8,6 +9,7 @@ from typing import Any
 import pytest
 
 from avivops.__main__ import APP, DEFAULT_PORT, HOST, PortError, main, parse_port
+from avivops.logging import uvicorn_log_config
 
 
 class RecordingRun:
@@ -42,7 +44,7 @@ def test_invalid_ports_name_the_variable_not_the_value(raw: str) -> None:
 def test_main_runs_the_service_app_on_all_interfaces() -> None:
     run = RecordingRun()
     main({"PORT": "9000"}, run=run)
-    assert run.calls == [((APP,), {"host": HOST, "port": 9000})]
+    assert run.calls == [((APP,), {"host": HOST, "port": 9000, "log_config": uvicorn_log_config()})]
     assert APP == "avivops.app:app"
     assert HOST == "0.0.0.0"
 

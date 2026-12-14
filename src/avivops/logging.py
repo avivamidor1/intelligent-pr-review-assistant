@@ -12,6 +12,13 @@ Errors from a review job are logged with `error_fields(exc)`: the exception's cl
 its stack frames (file, line, function), never its message, which can quote PR content (a
 Pydantic error repeats its input; an engine error may quote a diff). Don't pass `exc_info`
 for those: the formatter would print the message (08-m4-plan.md, decision 5).
+
+Uvicorn's own loggers (M6.2, docs/avivops/phase-1/10-m6-plan.md): `uvicorn_log_config()` is
+the `log_config` that `python -m avivops` hands to Uvicorn. It sends `uvicorn.error` (startup,
+shutdown, tracebacks) and `uvicorn.access` through the same `JsonFormatter` to stdout. By
+default they're plain text, and `uvicorn.error` goes to stderr, which GKE files under
+severity ERROR. Successful `GET /healthz` access lines (the Kubernetes probes, several a
+minute) are dropped; failed probes are still logged.
 """
 
 from __future__ import annotations
@@ -22,6 +29,7 @@ import sys
 import traceback
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 LOGGER_NAME = "avivops"
 
@@ -65,6 +73,7 @@ LOG_FIELDS = (
 )
 
 _HANDLER_MARK = "_avivops_json_handler"
+HEALTHZ_PATH = "/healthz"
 MAX_STACK_FRAMES = 30  # the innermost frames, where the error happened
 
 
@@ -107,4 +116,48 @@ def error_fields(exc: BaseException) -> dict[str, object]:
     return {
         "error_type": type(exc).__qualname__,
         "stack": [f"{Path(frame.filename).name}:{frame.lineno} in {frame.name}" for frame in frames],
+    }
+
+
+class HealthzAccessFilter(logging.Filter):
+    """Drops Uvicorn access lines for successful `GET`/`HEAD /healthz` requests.
+
+    Uvicorn's access record carries `(client_addr, method, full_path, http_version,
+    status_code)` as its args. Anything else passes through unchanged.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if not (isinstance(args, tuple) and len(args) == 5):
+            return True
+        _, method, full_path, _, status = args
+        is_probe = method in ("GET", "HEAD") and str(full_path).split("?", 1)[0] == HEALTHZ_PATH
+        return not (is_probe and isinstance(status, int) and 200 <= status < 300)
+
+
+def uvicorn_log_config(level: str = "INFO") -> dict[str, Any]:
+    """A `logging.config.dictConfig` for Uvicorn: JSON on stdout, probe lines dropped."""
+    return {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": {"json": {"()": f"{__name__}.JsonFormatter"}},
+        "filters": {"healthz": {"()": f"{__name__}.HealthzAccessFilter"}},
+        "handlers": {
+            "default": {
+                "class": "logging.StreamHandler",
+                "formatter": "json",
+                "stream": "ext://sys.stdout",
+            },
+            "access": {
+                "class": "logging.StreamHandler",
+                "formatter": "json",
+                "filters": ["healthz"],
+                "stream": "ext://sys.stdout",
+            },
+        },
+        "loggers": {
+            "uvicorn": {"handlers": ["default"], "level": level, "propagate": False},
+            "uvicorn.error": {"level": level},
+            "uvicorn.access": {"handlers": ["access"], "level": level, "propagate": False},
+        },
     }
