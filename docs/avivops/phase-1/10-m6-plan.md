@@ -112,3 +112,10 @@ Static IP, Ingress, managed certificate, DNS, and moving the GitHub webhook to t
 - `compute/region` = `us-central1`.
 - APIs enabled: `container`, `artifactregistry`, `secretmanager`, `compute`, `iam`, `iamcredentials` (already), `sts` (enabled now).
 - Billing linked. An existing budget alert was updated to **₪70/month**. ₪39 of it was already spent this month on the `avivops.com` domain registration (a one-time cost).
+
+### M6.4: manifests (2026-12-14)
+- `deploy/k8s/00-namespace.yaml`, `10-serviceaccount.yaml`, `20-secretproviderclass.yaml`, `30-deployment.yaml`, `40-service.yaml`, plus `deploy/k8s/README.md` (build, deploy, check, restart, stop). The **numeric prefixes** are new compared with the plan: `kubectl apply -f <dir>` reads files alphabetically, and the Namespace must come first.
+- **Image tag `8adeb2d0e1c9`** (M6.2, the last commit that changed the image's inputs `src/`, `pyproject.toml`, `uv.lock`, `README.md`). The manifest can't carry the SHA of its own commit, so the tag names the commit whose *source* is in the image. M6.5 checks that those inputs are unchanged at `HEAD` before building.
+- Allowlist: one account ID (yours). Add your partner's ID here when they install the App.
+- `tests/avivops/test_k8s_manifests.py`: 16 policy tests. Secret references are checked on the parsed YAML; secret-looking values on the raw text. PyYAML is in the `dev` group (already locked through LangChain).
+- **Not done yet:** `kubectl apply --dry-run`. Even client mode needs an API server, and the SecretProviderClass kind exists only once the cluster's add-on is on. It runs as `--dry-run=server` in M6.8 before the real apply.
