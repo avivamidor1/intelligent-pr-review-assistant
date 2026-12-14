@@ -1,0 +1,109 @@
+# 12 — M8 plan (Step B): CI/CD with GitHub Actions
+
+> Written 2026-12-14 · **Status: approved 2026-12-14** (decisions 1–14 as proposed).
+> Branch: `avivops/m8-cicd` (from `main` at `6a721cc`).
+
+## Goal
+Every pull request is linted, tested and its image is built and smoke-tested, all free and offline. Every merge to `main` that changes the service is built, pushed to Artifact Registry as `:<commit SHA>` and deployed to GKE **without changing whether the workload is paused or live**, then verified. GitHub holds no Google key: Actions authenticates through Workload Identity Federation, restricted to this repository, `main` and the deploy workflow.
+
+Deliverables: a pinned ruff rule set with the current findings fixed; `.github/workflows/ci.yml` and `deploy.yml`; a container smoke-test script; a state-preserving deploy script; base images pinned by digest, with Dependabot updates; WIF, a deploy service account and repository settings (yours, guided); the recorded first runs; updated docs.
+
+## Starting point (checked 2026-12-14, read-only)
+- `main` = `origin/main` = `6a721cc`; working tree clean. The repository is **public** (`avivamidor1/intelligent-pr-review-assistant`, repository ID `1451926991`), so standard GitHub-hosted runners are free. No `.github/` directory exists yet.
+- `uv run pytest`: **697 passed in ~10 s with an empty environment** (`env -i`), so CI needs no secrets or variables. M8.2 repeats this from a clean clone, to be sure no test reads the local `.env`.
+- `ruff` 0.17.7 (locked). With no config, `ruff check .` uses ruff's built-in default rule set, which in this version is broad (~460 rules) and reports **24 findings**. The roadmap's "23" was counted with an earlier set. The default set can change with every ruff release, which is why it gets pinned (M8.1). `ruff format --check` would reformat 50 files and is **not** part of M8.
+- Workload **paused** (Ingress deleted, `replicas: 0`). `30-deployment.yaml` still holds the M6 tag `ef5a8ee13eb3`.
+- `roles/container.developer` (read with `gcloud iam roles describe`) includes everything the deploy needs: namespaces get/create/update, Deployments get/update/updateScale, Ingress create/delete, custom resources (`thirdPartyObjects` create/update, for the BackendConfig, ManagedCertificate, FrontendConfig and SecretProviderClass), `pods.portForward`.
+- Local kubectl is now 1.37.4.
+
+## What I checked in the action docs today
+- `google-github-actions/auth@v3` and `get-gke-credentials@v3` are current. The auth action supports Direct WIF (its "preferred" mode) and WIF through a service account. **An OAuth access token, which `docker login` to Artifact Registry needs, requires a service account**, so we use **WIF through a service account**, as checklist C9 already says.
+- The auth README says to always set an attribute condition on the provider, and that claims must be mapped to attributes before a condition can use them. Workflows need `permissions: id-token: write, contents: read`.
+- `get-gke-credentials` needs `roles/container.clusterViewer` at least (`container.developer` includes it) and exports `KUBECONFIG`.
+
+## Who does what
+Same as M6–M7. **You** run every command that creates or changes a cloud or GitHub-settings resource (WIF pool and provider, service account, IAM bindings, the Artifact Registry cleanup policy, repository settings), in your own terminal or browser. I give you the exact commands, what each does and what it costs. **I** write the code, workflows, tests and docs, and run only free, read-only checks (`describe/list`, `gh api` GETs, `kubectl get`, `kubectl apply --dry-run=server`, reading workflow logs). **A pushed commit or a merge that triggers `deploy.yml` changes the cluster**, so I ask before any push that would trigger it.
+
+## Decisions (for your approval)
+
+1. **Ruff rule set: `select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM"]`**, `target-version = "py312"`, no `line-length` rule (E501 would flag 1,764 lines). That's ruff's classic base (syntax errors, pyflakes) plus import sorting, pyupgrade, bugbear and simplify: rules that catch bugs or dead code, not style. Today it finds **13**: 7 import-sorting (autofix), 3 UP047 (generic functions in `llm.py` → PEP 695 syntax; same behaviour), 2 B905 (`zip()` in tests → `strict=True`, since each pair must match), 1 SIM115 (`cli.py:124`, a false positive: the temp file is closed by a later `with`; kept with `# noqa: SIM115` and a reason). The stale `noqa` comments in `tests/test_pipeline.py` stay (RUF isn't selected, so they're harmless). CI runs `ruff check .` on the **whole repository**, not only `src/avivops`. *Alternatives:* pin today's ~460-rule default (24 findings, mostly noise like unicode-quote warnings, and a long list to maintain), or the minimal `E4,E7,E9,F` (0 findings; too weak to be worth a CI step). The engine files touched are lint-only rewrites, no behaviour change; the 158 engine tests cover them.
+2. **Two workflows; `deploy.yml` reuses `ci.yml`.**
+   - `ci.yml`: `pull_request` (to `main`), `workflow_dispatch`, and `workflow_call`. Job **`lint-test`**: checkout, `astral-sh/setup-uv` (uv 0.13.6, as in the Dockerfile), `uv sync --frozen`, `uv run ruff check .`, `uv run pytest`. Job **`image`**: `docker build --platform linux/amd64` and the smoke-test script (decision 6). No secrets, `permissions: contents: read`; a PR's runs are cancelled when a newer commit is pushed to it.
+   - `deploy.yml`: `push` to `main` (with the paths filter of decision 4) and `workflow_dispatch`. Job `ci` calls `ci.yml`; job `deploy` needs it, so **a failing test or smoke test blocks the deploy** in the same run. No separate `push` trigger in `ci.yml`, so `main` isn't tested twice.
+3. **Deploys keep the paused or live state (the M7 carry-forward).** `deploy/deploy.sh <image>` (called by `deploy.yml`, and runnable by hand) does:
+   1. Read the state: the Deployment's current `replicas` (0 if it doesn't exist) and whether the Ingress exists.
+   2. Apply every manifest **except** `30-deployment.yaml` and `60-ingress.yaml`.
+   3. Apply the Deployment with the new image: `kubectl set image --local -f deploy/k8s/30-deployment.yaml avivops=<image> -o yaml | kubectl apply -f -`. The file says `replicas: 1`, so the pod starts. **One rollout**, straight to the new image. *Rejected:* `kubectl apply -f deploy/k8s/` followed by `kubectl set image` on the live object. With `Recreate` that means two restarts, and the first one starts the **old** tag from the file.
+   4. Apply `60-ingress.yaml` **only if the Ingress already existed**. CI never creates or deletes the load balancer.
+   5. `kubectl rollout status --timeout=5m`. The readiness probe is `GET /healthz`, so this proves the new image starts and answers in the cluster.
+   6. **If it was paused** (replicas 0): scale back to 0. A shell `trap` does the same if any step fails, so a failed deploy never leaves a pod running. **If it was live**: wait for `https://api.avivops.com/healthz` → 200 (retries for up to ~2 min) and check that an unsigned `POST /webhooks/github` gets 401.
+
+   So a deploy while paused costs ~2 minutes of pod time (≈ $0.0005) and ends paused, with the new image in the Deployment's template. A deploy while live has a short outage (`Recreate`, one replica: deliveries during it get a 502, D3) and ends live. *Alternatives:* deploys always resume (LB billing, $0.025/h, until you remember to pause); paused deploys that only update the template and start no pod (free, but nothing proves the image runs).
+
+   **Consequence: the resume command changes.** After M8, the image tag in `30-deployment.yaml` is only the bootstrap tag. `kubectl apply -f deploy/k8s/` would roll the cluster **back** to it. Resume becomes `kubectl apply -f deploy/k8s/60-ingress.yaml` + `kubectl -n avivops scale deploy/avivops --replicas=1`, the mirror image of the pause. The README and the file's comment say so, and that manual changes go through `deploy/deploy.sh`.
+4. **Deploy only when the image or the manifests can change.** Paths filter on `src/**`, `pyproject.toml`, `uv.lock`, `Dockerfile`, `.dockerignore`, `deploy/**` and `.github/workflows/{ci,deploy}.yml`. A docs-only merge doesn't restart a live pod for nothing. `workflow_dispatch` deploys `main`'s head on demand.
+5. **Image tag:** `git rev-parse --short=12 HEAD` (`${GITHUB_SHA::12}`), as in the README and the policy test. Built natively on the `ubuntu-24.04` runner (amd64), pushed to `us-central1-docker.pkg.dev/aviv-517610/avivops/avivops:<sha12>`. Tags aren't reused.
+6. **Container smoke test as a script** (`deploy/smoke-test.sh <image>`), automating M5.4's checks: run with `--read-only --cap-drop ALL --security-opt no-new-privileges`, a throwaway RSA key generated into a temp dir and dummy settings, then check UID 10001, `/healthz` → 200, unsigned webhook → 401, and that `docker stop` exits cleanly. No GitHub or Anthropic call. It runs in `ci.yml`'s `image` job, so it gates both PRs and deploys. I run it locally on the Mac first (free).
+7. **Concurrency:** `deploy.yml` uses `concurrency: { group: deploy-production, cancel-in-progress: false }`. A running deploy is never cancelled. GitHub keeps only the newest waiting run, which is fine since it deploys the latest `main`. Rule for us: don't pause or resume by hand while a deploy runs (the script reads the state once, at its start).
+8. **WIF, restricted by IDs, `main` and the workflow** (M8.4, yours):
+   - Pool `github`, OIDC provider `github-actions` (issuer `https://token.actions.githubusercontent.com`). Mapping: `google.subject=assertion.sub`, plus `attribute.repository_id`, `attribute.ref`, `attribute.workflow_ref`, `attribute.environment`.
+   - Condition: `assertion.repository_id == '1451926991' && assertion.ref == 'refs/heads/main' && assertion.workflow_ref.startsWith('avivamidor1/intelligent-pr-review-assistant/.github/workflows/deploy.yml@') && assertion.environment == 'production'`. The **numeric** repository ID survives renames and can't be taken over by a re-created repository of the same name, and only the deploy job on `main` can get in. PRs, forks, other branches and `ci.yml` can't.
+   - Service account `github-deployer`: `roles/artifactregistry.writer` on the repository `avivops` only, `roles/container.developer` on the project, and `roles/iam.workloadIdentityUser` on itself for `principalSet://…/attribute.repository_id/1451926991`. No key is ever created.
+   - *Narrower option, not taken:* `container.clusterViewer` + a Kubernetes Role in the `avivops` namespace. It's more objects, and the Namespace and custom resources are cluster-scoped. Possible in M10's hardening.
+9. **Environment `production` (A3), no required reviewer.** Deployment branch policy: `main` only. The WIF condition checks it as well. A required reviewer would make you approve every merge's deploy a second time. You're the only author, and deploys keep the paused state, so I'd skip it. Easy to add later (one setting).
+10. **Non-secret settings are committed in `deploy.yml`'s `env:`** (project, region, cluster, image path, WIF provider, SA email, URL), as with the manifests (M6 decision 6). *Instead of* repository variables (A1): those values aren't secret, and in the workflow file they're reviewed in PRs and versioned. A1 is then marked "replaced".
+11. **Supply chain:** every action pinned to a full commit SHA (with the version in a comment). Top-level `permissions: {}`, each job asks for only what it needs. `actions/checkout` with `persist-credentials: false`. No `pull_request_target`. Base images pinned **by digest** (`python:3.12-slim-trixie@sha256:…`, `ghcr.io/astral-sh/uv:0.13.6@sha256:…`, multi-arch index digests so arm64 builds on the Mac still work). `.github/dependabot.yml`: weekly update PRs for `docker` and `github-actions` only (Python dependencies stay manual: they change the engine). Dependabot PRs run CI like any PR.
+12. **Artifact Registry cleanup policy** (M8.4, yours): keep the 10 most recent versions, delete the others once they're older than 30 days. Images are ~75 MB, so this stays inside the 0.5 GB free tier. The running tag is always among the newest. Rollback (M10 runbook) uses those 10.
+13. **Branch protection (G9 / roadmap M8.4):** a ruleset on `main` requiring the `lint-test` and `image` checks, and blocking force pushes and deletion. No required review (you merge your own PRs). Created after the checks have run once, so their names can be picked.
+14. **Verification needs a merge.** The WIF condition only admits `deploy.yml` on `main`, so the first real deploy is the merge of this milestone's PR. Before the merge, I verify everything else: CI on the PR itself (a `pull_request` run uses the PR's own `ci.yml`), the test gate (a throwaway PR with a failing test), the smoke test, `deploy.sh --dry-run` (server dry run with your credentials), and **one real `deploy.sh` run from your laptop in paused mode with the existing tag** (about 2 minutes of pod time). After the merge: the merge's own deploy run (paused path), then one **live** deploy (you resume, I trigger `workflow_dispatch`, then I check HTTPS and you pause again: ~20 minutes of LB and pod time, ≈ $0.02). The results go in a **small follow-up docs PR** (`avivops/m8-results`, docs only, so it triggers no deploy). That means M8 is one feature PR plus one docs-only results PR.
+
+## Subtasks (in order)
+
+| # | Who | Subtask | Files / output | Depends on |
+|---|---|---|---|---|
+| **M8.0** | me | Commit this plan. | `12-m8-plan.md` | your approval |
+| **M8.1** | me | **Ruff rule set** (decision 1): `[tool.ruff]` in `pyproject.toml`, fix or `noqa` the 13 findings, `uv run ruff check .` clean. | `pyproject.toml`, `src/agent_workflow/{nodes,observability,risk_agent,router,tools,llm,cli}.py`, `tests/test_pipeline.py` | M8.0 |
+| **M8.2** | me | **`ci.yml` + smoke test** (decisions 2, 6, 11): the workflow, `deploy/smoke-test.sh`, run locally against an amd64 build; `actionlint` (if available via `uvx`/`brew`; otherwise noted). pytest from a clean clone. CI then runs for real on the M8 PR. | `.github/workflows/ci.yml`, `deploy/smoke-test.sh` | M8.1 |
+| **M8.3** | me | **Digest pinning + Dependabot** (decision 11): Dockerfile digests (read with `docker buildx imagetools inspect`, free), `.github/dependabot.yml`; local arm64 and amd64 builds. | `Dockerfile`, `.github/dependabot.yml` | M8.2 |
+| **M8.4** | you, guided | **GCP + GitHub setup** (decisions 8, 9, 12): WIF pool + provider, service account and its three bindings, AR cleanup policy (dry run first), environment `production` with its branch policy. All free. I check with `gcloud … describe` and `gh api`. Before this: please read this month's spend in *Billing → Reports* and tell me the number. | notes here; checklist C9, A1, A3 | M8.0 |
+| **M8.5** | me | **`deploy/deploy.sh` + `deploy.yml`** (decisions 3, 4, 5, 7, 10): the script with a `--dry-run` mode (server dry run), the workflow, the 30-deployment comment, the policy test that the deploy file still holds a SHA tag. `deploy.sh --dry-run` against the cluster (free). | `deploy/deploy.sh`, `.github/workflows/deploy.yml`, `deploy/k8s/30-deployment.yaml` (comment), tests | M8.2, M8.4 |
+| **M8.6** | you run, I verify | **Pre-merge checks** (decision 14): one real `deploy.sh` run from your laptop, paused path, existing tag (you run it; ≈ $0.0005). The failing-test gate on a throwaway PR (I open and close it with `gh`, branch deleted). | results here | M8.5 |
+| **M8.7** | me | **Docs + PR:** phase README, roadmap M8 (as built), architecture D10 (as built) and §7 (CI → GCP row), checklist C9, A1, A3, G9, `deploy/k8s/README.md` (deploy by merge, the new resume command, rollback pointer), limitations carried forward. PR-readiness check, push, one PR. | docs | M8.6 |
+| **M8.8** | you merge; then you + me | **After the merge:** watch the merge's deploy run; the ruleset on `main` (decision 13); one live deploy (you resume and pause; ≈ $0.02). Results in the follow-up docs PR. | `avivops/m8-results` PR | your merge |
+
+After each **code** subtask: `uv run pytest`, `uv run ruff check .` (from M8.1 on, the whole repository), one commit, a short report, then I wait for your "continue". **External** subtasks get one commit each that records their non-secret results in this file.
+
+## Acceptance criteria
+- `uv run ruff check .` is clean with the pinned rule set; `uv run pytest` passes (697 + new tests).
+- The M8 PR shows green `lint-test` and `image` checks; a PR with a failing test shows a red check (and, once the ruleset exists, can't be merged).
+- A merge to `main` that touches `src/` produces a `deploy.yml` run that pushes `…/avivops:<sha12>`, and the Deployment's template then names that tag. Paused before → paused after (`replicas: 0`, no Ingress, `gcloud compute forwarding-rules list` empty). Live before → live after, `https://api.avivops.com/healthz` 200 on the new image.
+- A docs-only merge triggers no deploy.
+- No Google key exists: `gcloud iam service-accounts keys list` for the deploy SA shows only Google-managed keys, and the repository has no Actions secrets for GCP. A `workflow_dispatch` of `deploy.yml` on another branch fails at authentication (also checked by reading the provider's condition).
+- No Anthropic call anywhere in CI.
+
+## Cost
+Prices from Google's and GitHub's pricing pages as I know them; I re-check the Artifact Registry page in M8.4 and record the result here.
+
+| Item | Cost |
+|---|---|
+| GitHub Actions (public repository, standard runners) | free |
+| WIF, STS, IAM, service account | free |
+| Artifact Registry storage: 0.5 GB/month free, then ≈ $0.10/GB-month; ~75 MB per image, ≤ 10 kept (decision 12) | ≈ $0 – $0.03/month |
+| Pushes into Artifact Registry, pulls from the same region | free |
+| A deploy while paused: ~2 min of pod time | ≈ $0.0005 each |
+| A deploy while live: no extra (the LB and pod are already billing) | — |
+| M8.6 laptop deploy + M8.8 live deploy (~20 min LB + pod) | ≈ $0.02 |
+| Anthropic | $0 (no LLM in CI or in the smoke test) |
+
+**M8 adds well under $0.10 this month** and a few cents a month afterwards. The month's total is still dominated by M7's reserved IP (≈ $7.3/month) and December's one-time ₪39 domain, which M7 estimated at ₪60–65 against the ₪70 budget. I can't read the billing data (the Budget API isn't enabled and I won't enable it), so M8.4 starts with you reading the current spend. Nothing in M8 is close to moving it.
+
+## Risks
+- **`kubectl apply` by hand rolls the image back** (decision 3). Mitigation: the README, the manifest comment and the new resume command. M10 can add a guard.
+- **A pause or resume during a deploy** can leave a mixed state, e.g. resumed by hand while the script scales back to 0. Mitigation: concurrency group + documented rule; the README's "Is it running?" commands show the state.
+- **The WIF condition is wrong**, so auth fails. Visible right away in the merge's run. Fix the provider with `gcloud … providers update-oidc`; no code change.
+- **Recreate outage during a live deploy:** deliveries in that window get a 502 and aren't retried by GitHub (known, D3). Redeliver or push again.
+- **Runner kubectl/gcloud versions drift.** The runner image updates them; `get-gke-credentials` only writes a kubeconfig. If a version breaks `kubectl set image --local`, the run fails before touching the cluster.
+- **Dependabot digest PRs** change the base image. They go through the same smoke test; you review and merge them (a merge deploys).
+
+## Out of scope
+E2E against a real PR and the test-repo token (M9); alerts, runbook, rollback rehearsal, SSL policy, resource tuning, a narrower deploy role (M10); `ruff format`; Python dependency updates via Dependabot; staging, Terraform, progressive delivery (Phase 2, D10).
