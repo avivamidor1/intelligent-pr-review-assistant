@@ -14,3 +14,6 @@ wheels/
 
 # Generated graph diagram (uv run python -m agent_workflow.graph)
 /workflow.png
+
+# macOS
+.DS_Store

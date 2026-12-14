@@ -201,7 +201,7 @@ There is no GitHub access, which the assignment requires, so the system **never 
 **What the system knows:**
 1. **The PR JSON:** file paths (structure), hunk headers (enclosing function or class), context lines, and the description (intent).
 2. **The model's built-in knowledge** of widely used projects such as Flask. Prompts require every finding to cite diff evidence and to label general-knowledge claims as assumptions.
-3. **`project_context.md`:** one hand-written page of the project's conventions, taken from public docs, plus the core path patterns. It's swappable per repo.
+3. **The project context:** one page of the repository's conventions plus its core path patterns (`## Core paths`), in the format of `project_context.md`. The CLI uses the bundled `project_context.md` (hand-written, taken from public docs). A caller can instead pass `project_context` with the graph input, per review (the AvivOps service does, §16). An empty string means no conventions and no core paths. The context is **untrusted reference data**: it may come from a repository's own files, so it sits in an escaped `<project_context>` block, the prompt says it can't change the task, and it is never cached across reviews in the process (a process-wide cache would leak one repository's context into another's review).
 
 **What it cannot know:** code outside the diff, whether tests still pass, and project history.
 
@@ -284,6 +284,7 @@ class FileClassification(BaseModel):              # system-generated, one per fi
 
 class ReviewState(TypedDict):
     raw_pr: dict                                   # input
+    project_context: str                           # input if given, else the bundled file; resolved by parse_pr
     pr: PRInput                                    # validated input data only (duplicate paths merged)
     classifications: dict[str, FileClassification] # path → derived facts (set by parse_pr)
     stats: PRStats                                 # counts (incl. filtered), token estimate, scan hits
@@ -301,7 +302,7 @@ class ReviewState(TypedDict):
     output: ReviewOutput | None
 ```
 
-- **Graph interface:** input `{raw_pr}`, output `{output, degraded, fallback}`: the review, the stages that failed, from which the CLI picks exit code 3, and whether `finalize` wrote the deterministic fallback review, which the CLI's stderr summary then states (§9). Neither is in the JSON file, whose schema is fixed; the fallback review says what it is in its own text. Everything else is internal working memory.
+- **Graph interface:** input `{raw_pr, project_context?}` (`project_context` optional: absent or `None` means the bundled file, `""` means none), output `{output, degraded, fallback}`: the review, the stages that failed, from which the CLI picks exit code 3, and whether `finalize` wrote the deterministic fallback review, which the CLI's stderr summary then states (§9). Neither is in the JSON file, whose schema is fixed; the fallback review says what it is in its own text. Everything else is internal working memory.
 - **Raw data and derived data are kept apart.** `ChangedFile` and `PRInput` hold only fields from the PR JSON. Unknown keys are dropped, so the input can't supply a category, priority or flag. Everything the system derives lives in `classifications`. When a path repeats, `parse_pr` merges the entries into one `ChangedFile`: the diffs are joined in order, and the first entry's status is kept. The untouched original stays in `raw_pr`.
 - **Not in the main state:**
   - the agent's message history (it lives only in the agent's own state and is discarded after the node),
@@ -633,7 +634,8 @@ src/agent_workflow/
   graph.py           # build_graph(): routing, parallel analysts, cycle, RetryPolicy, error handlers; `uv run python -m agent_workflow.graph` writes workflow.png via mermaid.ink (git-ignored)
   observability.py   # optional Langfuse handler + traced_run (dev only)
   cli.py             # the CLI: input checks (§9), the traced run, exit codes, atomic write; also the `analyze-pr` script
-  project_context.md # Flask conventions + core path patterns (swappable)
+  project_context.md # Flask conventions + core path patterns (the CLI's bundled default; a caller can pass its own, §4)
+  default_project_context.md # generic review conventions, no core paths (used by AvivOps when a repo describes itself nowhere, §16)
 langfuse/                        # dev only: local Langfuse (official docker-compose.yml + .env.example)
 tests/test_pipeline.py           # one test module: the deterministic layer, the graph's two paths, the agent's tools, loop and guards, Jev routing, degradation and the CLI (fake LLMs, a scripted agent model, a mock Jev transport), no API key and no network
 ```
@@ -647,3 +649,16 @@ Implementation phases, their checks and progress are tracked in [`docs/phases.md
 ## 15. Before we start
 - **Step 1:** put the full `pr_input.json` in the repo root, and add `ANTHROPIC_API_KEY` to `.env`.
 - **Step 6 (optional):** add `JEV_API_KEY` (a TypeSafe API key) to `.env`. Without it, the router runs on rules plus the `complex` default.
+
+---
+
+## 16. AvivOps service (scope addendum, approved 2026-12-13)
+
+The engine described in §1–§13 is being wrapped in a hosted service, **AvivOps**: a GitHub App whose webhooks trigger reviews, delivered as PR comments, running as one container on GKE. Its architecture, decisions (D1–D13), roadmap (M0–M10) and external setup are in [`docs/avivops/phase-1/`](avivops/phase-1/README.md).
+
+How this changes the plan above:
+- **The engine stays as designed.** The 7 nodes, routing, the risk agent, scoring and the failure semantics (§2–§9) are unchanged. The CLI stays as a local front-end.
+- **§4 ("no GitHub access") and §11 ("no persistence") were assignment constraints for the CLI.** The service reads PRs and a repository context file through the GitHub API (read-only, PR-scoped, installation-token authenticated). The engine itself still sees only what it is given, and still has no persistence; the service adds none in Phase 1 either.
+- **New code lives in a separate package, `src/avivops/`**, which depends on `agent_workflow`, never the reverse.
+- **Engine change, done in M1.1:** the project context is an optional graph input (§4, §6) instead of a fixed path. `parse_pr` resolves it once and stores it in the state; the architecture analyst's prompt and the risk agent's `read_project_context` tool read it from there. The generic default (`default_project_context.md`, no core paths; `config.DEFAULT_PROJECT_CONTEXT_PATH`) was added in M1.2. The service assembles each review's context in `avivops/context.py` (M1.3); only a repository's own `.avivops/context.md` can define core paths.
+- **Jev stays off in the hosted service in Phase 1** (D13), and Langfuse stays development-only (§12).

@@ -1,0 +1,227 @@
+# 03 — Implementation Roadmap (AvivOps Phase 1)
+
+> To avoid confusion with "Phase 1" (the product phase) and the old engine phases in `docs/phases.md`, the work units here are called **milestones M0–M10**, and their subtasks `M<n>.<k>`.
+>
+> Status legend: ⬜ not started · 🟨 in progress · ✅ done. Every milestone starts with Step B (plan + approval) and every subtask with Step C (explanation + approval), per the working method.
+
+## Dependency overview
+
+```mermaid
+flowchart LR
+    M0[M0 Baseline & decisions] --> M1[M1 Engine seam & adapters]
+    M0 --> M2[M2 Service skeleton & webhook]
+    X1{{External: GitHub App + test repo}} --> M3
+    M1 --> M4
+    M2 --> M3[M3 GitHub client]
+    M3 --> M4[M4 Review pipeline, local E2E]
+    M4 --> M5[M5 Container]
+    X2{{External: GCP project, gcloud, billing}} --> M6
+    M5 --> M6[M6 GCP foundation & first deploy]
+    X3{{External: domain DNS}} --> M7
+    M6 --> M7[M7 Public HTTPS endpoint]
+    M7 --> M8[M8 CI/CD]
+    M8 --> M9[M9 E2E tests in CI]
+    M9 --> M10[M10 Operational readiness]
+    M2 -.-> M8a[CI tests job can start early]
+```
+
+| # | Milestone | Status | Main external dependency |
+|---|---|---|---|
+| M0 | Baseline & decisions | ✅ | — |
+| M1 | Engine seam & pure adapters | ✅ ([05-m1-plan.md](05-m1-plan.md)) | — |
+| M2 | Service skeleton & webhook receiver | ⬜ | — |
+| M3 | GitHub App & GitHub client | ⬜ | GitHub App, test repo |
+| M4 | Review pipeline + local end-to-end | ⬜ | smee.io channel, Anthropic key |
+| M5 | Containerisation | ⬜ | Docker (installed) |
+| M6 | GCP foundation & first GKE deploy | ⬜ | gcloud, APIs, cluster, Artifact Registry, Secret Manager |
+| M7 | Domain, Ingress & HTTPS | ⬜ | DNS record at your DNS provider |
+| M8 | CI/CD with GitHub Actions | ⬜ | Workload Identity Federation |
+| M9 | E2E tests | ⬜ | Test-repo token as Actions secret |
+| M10 | Operational readiness & Phase 2 backlog | ⬜ | Budget alert, alerting channel |
+
+M1 and M2 are independent and can be done in either order. M5 (Dockerfile) technically only needs M2, but building it after M4 avoids re-doing it.
+
+---
+
+## M0 — Baseline & decisions
+
+- **Objective:** start from a green, committed baseline and lock in the Phase 1 decisions.
+- **Why:** the working tree currently fails to import (see 01-assessment §1.11). Building on it would mix an accidental change into every later diff.
+- **Tasks:**
+  - **M0.1** Inspect the uncommitted `config.py` change with you; most likely `git restore src/agent_workflow/config.py` (your call — it's your change). Add `.DS_Store` to `.gitignore`. Confirm `uv run pytest` = 158 passed.
+    - ✅ 2026-12-13: `config.py` change discarded (approved); import OK; `uv run pytest` → 158 passed; `.DS_Store` added to `.gitignore`.
+  - ✅ **M0.2** Docs approved 2026-12-13 (Q2 `api.avivops.com`, Q3 `us-central1`, Q4 approved with the partner/allowlist amendment).
+  - ✅ **M0.3** PLAN.md §16 addendum added; `ruff` 0.17.7 added to the dev group (`requirements.txt` unaffected). `ruff check .` reports 23 findings with ruff's built-in defaults (the project has no ruff config yet). Choosing the rule set and fixing them is part of M8.1, so the code stays unchanged until then.
+  - **M0.2** Review this documentation; resolve the open questions in [README.md](README.md#open-questions).
+  - **M0.3** Add a short "AvivOps service" addendum to `docs/PLAN.md` (new scope; supersedes the "no GitHub / no server" constraints of §4/§11 for the service only) and a pointer to `docs/avivops/phase-1/`. Add `ruff` to the dev group and a `ruff check` command (optional, recommended for CI).
+- **Deliverables:** clean `git status`, approved decisions, PLAN.md addendum.
+- **Dependencies:** none.
+- **External actions:** none.
+- **Technologies:** git, uv, pytest.
+- **Acceptance criteria:** `uv run pytest` passes on a clean tree; decisions D1–D13 approved or amended.
+- **Testing:** existing suite.
+
+## M1 — Engine seam & pure adapters (no network)
+
+- **Objective:** make the engine callable with GitHub-shaped data and per-repo context, using pure, fully unit-tested functions.
+- **Why:** this is the riskiest *logic* change (it touches the engine), and it can be proven offline before any infrastructure exists.
+- **Tasks:**
+  - ✅ **M1.1** *(done 2026-12-13)* Optional `project_context: str` in `GraphInput`/`ReviewState`; `parse_pr`, the architecture prompt and the risk agent read it from state; the CLI passes nothing, so the bundled file applies as before. PLAN.md §4/§6/§16 updated.
+  - ✅ **M1.2** *(done 2026-12-14)* `default_project_context.md`: generic conventions, **no** core paths.
+  - ✅ **M1.3** *(done 2026-12-14)* `avivops/context.py`: the D6 Option B context builder (`files_to_fetch`, `build_context` → markdown + provenance), offline tests.
+  - ✅ **M1.4** *(done 2026-12-14)* `avivops/adapter.py`: GitHub PR JSON + list of file objects → `PRInput` dict (`filename→path`, `additions/deletions`, `patch→diff`, status mapping incl. `copied/changed`), with tests on recorded real API responses (added, removed, renamed, binary, too-large-no-patch).
+  - ✅ **M1.5** *(done 2026-12-14)* `avivops/render.py`: `ReviewOutput` + degraded/fallback/head SHA → Markdown with hidden marker; mention neutralising; length cap; tests incl. snapshot of the sample review.
+- **Deliverables:** engine accepts context; context builder, adapter + renderer with tests. (Numbering follows [05-m1-plan.md](05-m1-plan.md).)
+- **Dependencies:** M0.
+- **External actions:** none (fixtures can be captured with `gh api` from any public PR).
+- **Technologies:** Python, Pydantic, LangGraph state.
+- **Acceptance criteria:** CLI output unchanged on `pr_input.json` (offline graph tests still pass); adapter output validates as `PRInput`; renderer never emits a raw `@user` and never exceeds the cap.
+- **Testing:** unit tests; existing 158 tests untouched and passing.
+
+## M2 — Service skeleton & webhook receiver
+
+- **Objective:** a running FastAPI service that verifies and filters GitHub webhooks and answers in milliseconds.
+- **Why:** the entry point of the whole system; security-critical (signature verification).
+- **Tasks:**
+  - **M2.1** Add `fastapi`, `uvicorn` (explain each). `settings.py` with validated env settings (fail fast). `app.py` with `GET /healthz`. JSON logging.
+  - **M2.2** `webhooks.py`: HMAC-SHA256 verification on the raw body (constant-time), header parsing, body-size limit.
+  - **M2.3** Event filter: `pull_request` + actions `opened|synchronize|reopened|ready_for_review`, skip drafts/closed; log-only handling of `installation*` and `ping`; **account allowlist (required, deny by default)** on `repository.owner.id`.
+  - **M2.4** Delivery-ID dedupe (bounded LRU) and a stub `JobQueue` that just records jobs.
+- **Deliverables:** `uv run uvicorn avivops.app:app` serves `/healthz` and `/webhooks/github`.
+- **Dependencies:** M0.
+- **External actions:** none yet (tests use a test secret and recorded payloads).
+- **Technologies:** FastAPI, Uvicorn, `hmac`, `logging`.
+- **Acceptance criteria:** valid signed payload → 202 + job recorded; bad/missing signature → 401; ignored events → 2xx without job; duplicate delivery → not re-enqueued.
+- **Testing:** FastAPI `TestClient` tests with recorded GitHub payloads, signed in the test.
+
+## M3 — GitHub App & GitHub client
+
+- **Objective:** AvivOps can authenticate as the App and as an installation, and call the endpoints it needs.
+- **Why:** the "real GitHub integration".
+- **Tasks:**
+  - **M3.1** *(you, external)* Create the GitHub App, test repository, install the App on it — see checklist §GitHub.
+  - **M3.2** `github_auth.py`: RS256 App JWT (iat −60 s, exp ≤ 10 min), installation token exchange, in-memory cache with early refresh. Add `PyJWT[crypto]`.
+  - **M3.3** `github_client.py`: get PR, list PR files (pagination via `Link`), get file content at ref (404 → None, size cap), list/create/update issue comments; retries with backoff for 5xx/429/secondary rate limits honouring `Retry-After`/`x-ratelimit-reset`; request timeouts; `User-Agent: AvivOps`.
+  - **M3.4** A local "dry-run" script: given installation ID + repo + PR number, fetch and print the adapted `PRInput` (no LLM, no comment).
+- **Deliverables:** tested client; dry-run works against your test repo.
+- **Dependencies:** M2 (settings, logging), external App.
+- **External actions:** App creation, private key download, test repo — checklist G1–G7.
+- **Technologies:** GitHub REST API, JWT/RS256, httpx.
+- **Acceptance criteria:** unit tests with `httpx.MockTransport` cover token caching/refresh, pagination, retry/backoff, 404s; dry-run prints a valid `PRInput` for a real PR.
+- **Testing:** offline unit tests; one manual run against GitHub (free, no LLM).
+
+## M4 — Review pipeline + local end-to-end
+
+- **Objective:** opening or updating a PR in the test repo produces an AvivOps comment, with the service running on your laptop.
+- **Why:** proves the full product loop before any cloud work — cloud debugging is slower and costlier.
+- **Tasks:**
+  - **M4.1** `queue.py`: bounded queue, N worker threads, per-PR coalescing, job timeout, graceful drain on shutdown (FastAPI lifespan).
+  - **M4.2** `review_job.py`: token → PR → stale/closed checks → files → context file (base ref) → adapter → `build_graph().invoke` → render → stale check → upsert comment; outcome mapping (full/degraded/fallback/fatal).
+  - **M4.3** Integration tests: fake GitHub (MockTransport) + fake engine; verify comment create vs update, stale-skip, fatal-notice, coalescing.
+  - **M4.4** Local E2E: smee.io forwards the App's webhooks to `localhost`; open, push to, and reopen a PR in the test repo.
+- **Deliverables:** working local service; recorded demo of a real comment.
+- **Dependencies:** M1, M3.
+- **External actions:** smee.io channel; temporarily set the App webhook URL to the smee URL; Anthropic key in local `.env`.
+- **Technologies:** threading/`concurrent.futures`, FastAPI lifespan.
+- **Acceptance criteria:** opened → one comment; push → same comment updated with new SHA; rapid double push → one review for the latest SHA; invalid Anthropic key → failure notice comment; all offline tests green.
+- **Testing:** offline integration tests + manual local E2E (a few cents of LLM usage; uses a tiny PR).
+
+## M5 — Containerisation
+
+- **Objective:** a small, secure, reproducible image that runs the service.
+- **Why:** GKE runs containers; also gives you identical local and cloud runtime.
+- **Tasks:**
+  - **M5.1** Multi-stage `Dockerfile` with uv (`uv sync --frozen --no-dev` in a builder, slim Python 3.12 runtime), non-root user, `uvicorn` entrypoint, `PORT` env.
+  - **M5.2** `.dockerignore` (excludes `.env`, `langfuse/`, `.venv`, caches, `.git`, docs).
+  - **M5.3** Run the container locally with `--env-file .env` and `--read-only`; repeat the M4 smoke test through smee.
+- **Deliverables:** image builds; container passes the local E2E.
+- **Dependencies:** M4.
+- **External actions:** none.
+- **Technologies:** Docker, uv.
+- **Acceptance criteria:** image runs as non-root, read-only FS; `/healthz` 200; no secrets inside the image (`docker history`/inspect checked); size noted.
+- **Testing:** manual container smoke test; (later automated in M8).
+
+## M6 — GCP foundation & first GKE deploy
+
+- **Objective:** the service runs in GKE, reachable via `kubectl port-forward`.
+- **Why:** separates "does it run in Kubernetes?" from "is it reachable from the internet?" — easier debugging.
+- **Tasks:**
+  - **M6.1** *(you)* Install gcloud + `gke-gcloud-auth-plugin`; set project/region; enable APIs; billing budget — checklist C1–C5.
+  - **M6.2** *(you, guided)* Artifact Registry Docker repo; build & push the image manually once.
+  - **M6.3** *(you, guided)* Create Autopilot cluster.
+  - **M6.4** *(you, guided)* Secret Manager secrets; enable Secret Manager add-on; IAM for the pod's Kubernetes service account (Workload Identity).
+  - **M6.5** `deploy/k8s/`: Namespace, ServiceAccount, Deployment (1 replica, requests/limits, readiness/liveness on `/healthz`, `terminationGracePeriodSeconds`, securityContext, secret volume), Service (ClusterIP). Apply manually.
+- **Deliverables:** pod Running/Ready; `kubectl port-forward` → `/healthz` 200; logs visible in Cloud Logging.
+- **Dependencies:** M5, external GCP setup.
+- **Technologies:** GKE Autopilot, Artifact Registry, Secret Manager, Workload Identity, kubectl.
+- **Acceptance criteria:** pod starts with secrets from Secret Manager (no secrets in YAML/git); restart works; logs are JSON and parsed in Cloud Logging.
+- **Testing:** manual verification steps documented in the milestone plan.
+
+## M7 — Domain, Ingress & HTTPS
+
+- **Objective:** `https://api.avivops.com/healthz` works publicly with a valid certificate, and GitHub delivers webhooks to it.
+- **Why:** GitHub needs a public HTTPS URL.
+- **Tasks:**
+  - **M7.1** *(you, guided)* Reserve a global static IP.
+  - **M7.2** *(you)* Create the DNS A record → static IP at your DNS provider (or in Cloud DNS if you choose to host the zone there).
+  - **M7.3** Ingress + `ManagedCertificate` (+ `FrontendConfig` HTTP→HTTPS redirect, `BackendConfig` health check on `/healthz`); wait for certificate `Active`.
+  - **M7.4** *(you)* Change the GitHub App webhook URL to `https://api.avivops.com/webhooks/github`; send a test delivery; open a PR in the test repo.
+- **Deliverables:** first cloud-hosted review comment.
+- **Dependencies:** M6, DNS access.
+- **Technologies:** GKE Ingress, Google Cloud Load Balancing, Google-managed certificates, DNS.
+- **Acceptance criteria:** valid TLS (no warnings), webhook "Recent Deliveries" show 202, comment appears on the PR; HTTP redirects to HTTPS.
+- **Testing:** `curl -v`, GitHub delivery log, real PR.
+
+## M8 — CI/CD with GitHub Actions
+
+- **Objective:** every PR is tested; every merge to `main` is built and deployed automatically.
+- **Why:** repeatable, auditable deployments; no laptop-only knowledge.
+- **Tasks:**
+  - **M8.1** `ci.yml`: on PR and push — `uv sync --frozen`, `ruff check`, `pytest` (offline; no secrets needed). First pin a `[tool.ruff]` rule set in `pyproject.toml` and fix or explicitly ignore the 23 current findings.
+  - **M8.2** *(you, guided)* Workload Identity Federation: pool + GitHub OIDC provider restricted to `avivamidor1/intelligent-pr-review-assistant`; deploy service account with Artifact Registry writer + GKE developer roles.
+  - **M8.3** `deploy.yml`: on push to `main` — tests → `docker build` → push `:<sha>` → get GKE credentials → `kubectl apply -f deploy/k8s` + `kubectl set image` → `kubectl rollout status` → `curl /healthz`. `concurrency` group so deploys never overlap.
+  - **M8.4** Branch protection on `main` requiring CI (recommended).
+- **Deliverables:** green pipeline; deploy by merge.
+- **Dependencies:** M7 (needs the target environment), M8.1 can start right after M2.
+- **External actions:** WIF setup, repo variables (project, region, cluster, AR repo), branch protection.
+- **Technologies:** GitHub Actions, `google-github-actions/auth`, `get-gke-credentials`, Docker.
+- **Acceptance criteria:** a trivial commit to `main` results in a new image SHA running in the cluster; failed tests block deploy; no GCP key stored in GitHub.
+- **Testing:** the pipeline itself; deliberately failing test to verify the gate.
+
+## M9 — E2E tests
+
+- **Objective:** an automated test proves the deployed system reviews a real PR.
+- **Why:** unit tests cannot prove GitHub → GKE → Anthropic → GitHub works together; this is the requirement's "basic E2E tests".
+- **Tasks:**
+  - **M9.1** `tests/e2e/` script: in the test repo, create a branch with a tiny docs change (simple path, cheapest LLM run), open a PR, poll for the AvivOps comment whose marker matches the head SHA (timeout ~5 min), push a second commit and expect the comment to be **updated** for the new SHA, then close the PR and delete the branch.
+  - **M9.2** `e2e.yml`: `workflow_dispatch` + after successful deploy; uses a fine-grained token scoped to the **test repo only** stored as an Actions secret.
+  - **M9.3** Negative checks: unsigned POST → 401; `/healthz` 200.
+- **Deliverables:** E2E workflow, green run.
+- **Dependencies:** M8, external test-repo token.
+- **Technologies:** GitHub REST API, GitHub Actions.
+- **Acceptance criteria:** E2E passes against production; cleanup always runs; cost per run ≈ cents.
+- **Testing:** this *is* the test. Real Anthropic calls — run on deploy/manual only, not on every PR (AGENTS.md: no paid calls in routine tests).
+
+## M10 — Operational readiness & Phase 2 backlog
+
+- **Objective:** you can tell when it's broken and know what to do.
+- **Tasks:**
+  - **M10.1** Log-based alerts: job failures > N in 15 min; no successful job in 24 h while deliveries arrive; pod restarts.
+  - **M10.2** Billing budget alert (GCP) and spend limit/alert in the Anthropic Console.
+  - **M10.3** `docs/avivops/phase-1/runbook.md`: deploy, rollback (`kubectl rollout undo`), rotate secrets, redeliver webhooks, read logs, common failures.
+  - **M10.4** Update README (service mode, data processors, limitations) and write the Phase 2 backlog (durable queue, DB, multi-replica, public App, Check Runs, Terraform, staging).
+- **Dependencies:** M9.
+- **Acceptance criteria:** a forced failure (e.g. wrong Anthropic key in a test deployment) triggers an alert; rollback rehearsed once.
+- **Testing:** fire drills.
+
+---
+
+## Testing strategy summary
+
+| Layer | What | Where it runs | Paid calls? |
+|---|---|---|---|
+| Unit | engine (existing 158), adapter, renderer, signature, filter, auth, client | CI on every PR | No |
+| Integration | FastAPI app + queue + fake GitHub + fake engine | CI on every PR | No |
+| Container smoke | image starts, `/healthz` | CI on deploy | No |
+| Deployment verification | rollout status + `/healthz` over HTTPS | deploy workflow | No |
+| E2E | real PR in test repo → real comment | after deploy / manual | Yes (cents) |

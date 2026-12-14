@@ -294,11 +294,13 @@ def read_project_context(ctx: RiskAgentContext, topic: str) -> str:
     """The first `##` section of project_context.md whose heading contains `topic`
     (ignoring case). A blank topic is an error, not a match for every heading."""
     headings = list(_SECTION_HEADING.finditer(ctx.project_context))
+    if not headings:
+        raise ToolInputError("no project context is available for this repository")
     wanted = topic.strip().lower()
     for i, heading in enumerate(headings):
         if wanted and wanted in heading.group(1).lower():
             end = headings[i + 1].start() if i + 1 < len(headings) else len(ctx.project_context)
-            return _bounded(ctx.project_context[heading.start() : end].strip())
+            return _bounded(prompts.escape_tags(ctx.project_context[heading.start() : end].strip()))
     available = ", ".join(f"`{h.group(1)}`" for h in headings)
     problem = "the topic is blank" if not wanted else f"no section matches `{topic}`"
     raise ToolInputError(f"{problem}; available topics: {available}")

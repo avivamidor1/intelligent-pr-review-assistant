@@ -7,7 +7,7 @@ everything else is internal working memory. The risk agent's own state (RiskAgen
 from __future__ import annotations
 
 import operator
-from typing import Annotated, Any, TypedDict
+from typing import Annotated, Any, NotRequired, TypedDict
 
 from agent_workflow.schemas import (
     ArchitectureFindings,
@@ -24,6 +24,7 @@ from agent_workflow.schemas import (
 
 class ReviewState(TypedDict):
     raw_pr: dict[str, Any]  # input
+    project_context: str  # the repository's context (§4): the input if given, else the bundled file; set by parse_pr
     pr: PRInput  # validated input data only (duplicate paths merged); no system-generated fields
     classifications: dict[str, FileClassification]  # path → derived facts (set by parse_pr)
     stats: PRStats  # counts (incl. filtered), token estimate, scan hits
@@ -44,6 +45,10 @@ class ReviewState(TypedDict):
 
 class GraphInput(TypedDict):
     raw_pr: dict[str, Any]
+    # The repository's conventions and core paths (project_context.md format, §4), supplied by
+    # the caller per review. Absent (None): the bundled project_context.md, which is what the
+    # CLI uses. An empty string is a real value: no conventions and no core paths.
+    project_context: NotRequired[str | None]
 
 
 class GraphOutput(TypedDict):

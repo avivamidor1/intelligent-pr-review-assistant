@@ -53,17 +53,28 @@ def _diff_budget(state: ReviewState) -> int:
 # ---------------------------------------------------------------------------
 
 
+def resolve_project_context(state: ReviewState) -> str:
+    """The project context of this review (§4): the caller's, or the bundled file.
+
+    `None` or absent means the caller gave none, so the bundled project_context.md is used
+    (the CLI's case; a missing file raises on purpose). An empty string is a real value.
+    parse_pr stores the result in the state, and every later node reads it from there."""
+    given = state.get("project_context")
+    return config.PROJECT_CONTEXT_PATH.read_text(encoding="utf-8") if given is None else given
+
+
 def parse_pr(state: ReviewState) -> dict[str, Any]:
     """Validate the raw PR and run every deterministic preprocessing step (§3.1–3.2, §9).
 
     A ValidationError propagates, but can't happen from the CLI: `cli.load_pr` validates the
     input first and exits 2.
-    A missing project_context.md raises too, on purpose: silently losing the core patterns
-    would mean fewer complex routes.
+    When the caller gives no project context, the bundled project_context.md is used, and a
+    missing file raises on purpose: silently losing the core patterns would mean fewer
+    complex routes.
     """
     pr = PRInput.model_validate(state["raw_pr"])
-    core_patterns = load_core_patterns(config.PROJECT_CONTEXT_PATH.read_text(encoding="utf-8"))
-    result = preprocess(pr, core_patterns)
+    project_context = resolve_project_context(state)
+    result = preprocess(pr, load_core_patterns(project_context))
     stats, plan = result.stats, result.plan
 
     must_review = (
@@ -71,6 +82,8 @@ def parse_pr(state: ReviewState) -> dict[str, Any]:
     )
     trace = [
         *result.notes,
+        *(["No project context was provided: no core paths, and no conventions to judge against."]
+          if not project_context.strip() else []),
         f"Parsed {stats.files_total} file(s): {stats.code_files} code ({stats.source_files} source), "
         f"{stats.filtered_files} mechanical skipped; {stats.code_lines_changed} changed code lines; "
         f"~{stats.estimated_tokens} tokens.",
@@ -78,6 +91,7 @@ def parse_pr(state: ReviewState) -> dict[str, Any]:
         f"architecture diff budget {plan.architecture_diff_budget_tokens} tokens.",
     ]
     return {
+        "project_context": project_context,
         "pr": result.pr,
         "classifications": result.classifications,
         "stats": stats,
@@ -114,7 +128,7 @@ def architecture_analyst(state: ReviewState) -> dict[str, Any]:
     findings, usage = llm.structured_call(
         ArchitectureFindings,
         effort=config.EFFORT_ARCHITECTURE,
-        system=prompts.architecture_system(),
+        system=prompts.architecture_system(state["project_context"]),
         user=prompts.architecture_user(
             pr, state["classifications"], plan, state["stats"],
             surface=api_surface(pr, plan), included=included, cut=cut,

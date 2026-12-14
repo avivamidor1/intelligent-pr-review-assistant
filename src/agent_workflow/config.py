@@ -410,4 +410,8 @@ DEGRADED_MESSAGE_MAX_CHARS: Final = 200
 # A common rough average for English and code. Used only to estimate sizes against the
 # budgets, never for billing.
 CHARS_PER_TOKEN: Final = 4
+# The CLI's context when the caller gives none (§4): Flask conventions and core paths.
 PROJECT_CONTEXT_PATH: Final = Path(__file__).parent / "project_context.md"
+# Generic review conventions with no core paths, for a repository that describes itself in
+# none of its files (AvivOps' context builder uses it). Never Flask's rules for other repos.
+DEFAULT_PROJECT_CONTEXT_PATH: Final = Path(__file__).parent / "default_project_context.md"
