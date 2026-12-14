@@ -1,0 +1,101 @@
+# 10 — M6 plan (Step B): GCP foundation & first GKE deploy
+
+> Written 2026-12-14 · **Status: approved 2026-12-14, with decisions 1–10 as proposed (M6.8b included). You confirmed no other Autopilot or zonal cluster is on the billing account, so the GKE free tier covers the cluster fee.**
+> Branch: `avivops/m6-gke-deploy` (from `main` at `a4b5cf1`).
+
+## Goal
+The M5 image runs in a GKE Autopilot cluster in `us-central1`, with one replica. Its secrets come only from Secret Manager, mounted as files by the GKE Secret Manager add-on with Workload Identity. Nothing secret is in YAML, git or the image. It's reachable through `kubectl port-forward` (no public endpoint yet: that's M7), and its logs show up as structured JSON in Cloud Logging.
+
+Deliverables: two small service changes (secrets read from files; Uvicorn's own logs as JSON), `deploy/k8s/` (Namespace, ServiceAccount, SecretProviderClass, Deployment, Service), an offline manifest-policy test, the documented GCP setup that you run, the recorded verification, and updated docs.
+
+## Starting point (checked 2026-12-14)
+- `main` = `origin/main` = `a4b5cf1`; 645 tests pass; `ruff check src/avivops tests/avivops` is clean.
+- gcloud 595.0.0 is installed and logged in. The active project is `aviv-517610`. **No region is set**, and `gke-gcloud-auth-plugin` **isn't installed**. kubectl and Docker are installed.
+- **A gap the plan has to close:** the service reads `AVIVOPS_WEBHOOK_SECRET` and `ANTHROPIC_API_KEY` from **environment variables**, but the Secret Manager add-on only **mounts files**. The add-on doesn't support syncing into Kubernetes Secrets. GKE has a separate "Secret Sync" feature for that, which Google's docs rank as less secure than the add-on. Only the App private key is already read from a file. M6.1 closes the gap (decision 1).
+
+## Who does what
+- **You** run every command that creates or changes a cloud resource (`gcloud … create/update/enable`, `kubectl apply`), in your own terminal. For each step I give you the exact commands, what each one does and what it costs. You tell me when it's done.
+- **I** write the code and manifests. I also run checks that are free and change nothing: `gcloud … describe/list`, `kubectl get/describe/logs`, `kubectl apply --dry-run=server`, `kubectl port-forward`, `curl`, and a local `docker build`. I never run a billable command without your explicit OK for that command.
+- No secret value is ever pasted into the chat, a command line or a file in the repository. Secrets go from the existing files (`~/.avivops/…`) or from stdin straight into Secret Manager.
+
+## Subtasks (in order)
+
+| # | Who | Subtask | Purpose | Files / output | Depends on |
+|---|---|---|---|---|---|
+| **M6.0** | me | Commit this plan. | Record the approved plan | `10-m6-plan.md` | your approval |
+| **M6.1** | me | **Secrets from files.** Add the optional `AVIVOPS_WEBHOOK_SECRET_FILE` and `ANTHROPIC_API_KEY_FILE`. Exactly one of `X` and `X_FILE` may be set; setting both is an error. The file is read at startup with the same checks as the App key (must exist, size cap, readable). Leading and trailing whitespace is stripped, so a trailing newline from `--data-file` or a paste doesn't break the HMAC. The webhook secret then goes through the same validation as before (≥ 16 chars). The Anthropic key, once read, is placed in the **process's** environment (`os.environ`, in memory only) for the Anthropic SDK, so the engine stays unchanged. Errors name the variable, never the value or the file's contents. Local `.env` runs and the M5 container command are unchanged. | The add-on mounts files (D9); this keeps the key out of the pod spec, etcd and `kubectl describe` | `src/avivops/settings.py`, `src/avivops/app.py`, tests in `tests/avivops/`, `.env.example` | — |
+| **M6.2** | me | **Uvicorn logs as JSON on stdout.** `python -m avivops` passes Uvicorn a `log_config` that sends `uvicorn.error` and `uvicorn.access` through the existing `JsonFormatter` to stdout, with a filter that drops access lines for `GET /healthz` (the probes would add ~25 lines a minute). | M5 limitation: Uvicorn's lines are plain text on **stderr**. GKE files unstructured stderr under severity ERROR, so "Started server process" would look like an error and break M10's log-based alerts | `src/avivops/__main__.py` (maybe `logging.py`), `tests/avivops/test_main.py` | — |
+| **M6.3** | you | **GCP foundation (C1–C3).** `gcloud components install gke-gcloud-auth-plugin` (or Homebrew's equivalent, depending on how gcloud was installed), `gcloud config set compute/region us-central1`. Confirm billing is linked and create a budget with alerts at 50/90/100% (console). Enable the APIs `container`, `artifactregistry`, `secretmanager`, `compute`, `iam`, `iamcredentials`, `sts`. You tell me the **project number** (not secret; the IAM principal needs it). | Prerequisites; budget before anything billable | notes in this file | — |
+| **M6.4** | me | **`deploy/k8s/` manifests** (details below), plus `tests/avivops/test_k8s_manifests.py`, an offline policy test, and `deploy/k8s/README.md` with the apply and verify commands. Checked with `kubectl apply --dry-run=client`. | The workload definition (M6.5 of the roadmap) | `deploy/k8s/*.yaml`, test, README | M6.1, M6.2, project number |
+| **M6.5** | you | **Artifact Registry + first image (C4).** Create the Docker repository `avivops` in `us-central1` and run `gcloud auth configure-docker us-central1-docker.pkg.dev`. I build `--platform linux/amd64` locally (free); you push `us-central1-docker.pkg.dev/aviv-517610/avivops/avivops:<git-sha>`. I then check the pushed digest and architecture with `gcloud artifacts docker images describe`. | Autopilot pulls amd64 images from the registry (M5 limitation) | notes | M6.3, M6.4 (the tag is the M6.4 commit) |
+| **M6.6** | you | **Autopilot cluster (C5)** `avivops`, regional `us-central1`, created with `--enable-secret-manager` (Workload Identity is on by default in Autopilot); then `gcloud container clusters get-credentials`. I verify `secretManagerConfig` and the cluster version. Creation takes about 10 minutes. | Runtime (D7) | notes | M6.3 |
+| **M6.7** | you | **Secrets + IAM (C6, C7).** Create `github-webhook-secret` (from `~/.avivops/webhook_secret`), `github-app-private-key` (from `~/.avivops/github-app.pem`) and `anthropic-api-key`: a **new production key** `avivops-prod` with a spend limit in the Anthropic console, entered through stdin (`--data-file=-`), never on the command line. Then grant `roles/secretmanager.secretAccessor` **on each of the 3 secrets** (not project-wide) to `principal://iam.googleapis.com/projects/<PROJECT_NUMBER>/locations/global/workloadIdentityPools/aviv-517610.svc.id.goog/subject/ns/avivops/sa/avivops`. I check the bindings with `get-iam-policy` (no values are read). | D9: secrets only in Secret Manager; least privilege | notes | M6.3 |
+| **M6.8** | you apply, I verify | **Deploy and verify.** You run `kubectl apply -f deploy/k8s/`. I run the checks under "How we'll verify" and record the results here. | Roadmap M6 acceptance | results in this file | M6.4–M6.7 |
+| **M6.9** | me | **Docs + PR.** README status, roadmap M6 ✅ with as-built notes, checklist C1–C7 marked done, architecture §5 (`deploy/k8s/` as built) and D9 (the `_FILE` variables), limitations carried into M7. Check PR-readiness, push, open one PR. | Docs match the build | docs | M6.8 |
+
+M6.3 doesn't depend on M6.1, M6.2 or M6.4, and you can run it whenever you like. M6.5–M6.7 only need M6.3 (and the M6.4 commit for the image tag). After each **code** subtask: `uv run pytest`, `uv run ruff check src/avivops tests/avivops`, one commit, a short report, then I wait for your "continue". **External** subtasks get one commit each that records their (non-secret) results in this file.
+
+## The manifests (M6.4)
+
+| File | Content |
+|---|---|
+| `namespace.yaml` | `avivops` |
+| `serviceaccount.yaml` | KSA `avivops/avivops`, `automountServiceAccountToken: false` (decision 8). No GCP service-account annotation: IAM goes straight to the KSA principal |
+| `secretproviderclass.yaml` | `provider: gke`, three entries `projects/aviv-517610/secrets/<name>/versions/latest` → files `webhook-secret`, `github-app.pem`, `anthropic-api-key` |
+| `deployment.yaml` | `replicas: 1`; `strategy: Recreate` (never two pods at once: dedupe and coalescing live in memory, D3); `terminationGracePeriodSeconds: 120` (> 90 s drain); `enableServiceLinks: false`; pod `securityContext`: `runAsNonRoot`, `runAsUser/runAsGroup/fsGroup: 10001`, `seccompProfile: RuntimeDefault`; container `securityContext`: `readOnlyRootFilesystem`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`; `containerPort: 8080`; probes on `/healthz` (startup: up to ~2 min while the graph builds; readiness every 10 s; liveness every 20 s, 3 failures); resources (decision 3); CSI volume `secrets-store-gke.csi.k8s.io` mounted **read-only** at `/run/secrets/avivops`; env: `AVIVOPS_WEBHOOK_SECRET_FILE`, `ANTHROPIC_API_KEY_FILE`, `AVIVOPS_GITHUB_APP_PRIVATE_KEY_PATH` (files under the mount), `AVIVOPS_GITHUB_APP_CLIENT_ID`, `AVIVOPS_ALLOWED_ACCOUNT_IDS`, `AVIVOPS_LOG_LEVEL=INFO`. **No** `JEV_API_KEY`, `LANGFUSE_*`, `ANTHROPIC_API_KEY` or `AVIVOPS_WEBHOOK_SECRET` |
+| `service.yaml` | `ClusterIP`, port 80 → 8080 (M7 adds the Ingress in front of it) |
+
+**`test_k8s_manifests.py`** (offline, PyYAML) asserts that: every object is in `avivops`; there's 1 replica and `Recreate`; the grace period is greater than `DEFAULT_DRAIN_TIMEOUT_S`; the security-context fields above are set; the probes use `/healthz` on 8080; the secret volume is read-only and the `*_FILE`/`_PATH` variables point inside it; the env contains no `JEV_*`, `LANGFUSE_*`, `ANTHROPIC_API_KEY` or `AVIVOPS_WEBHOOK_SECRET`, and no `secretKeyRef`; there is no `kind: Secret`; the image is from `us-central1-docker.pkg.dev/…` with a non-`latest` tag; the SecretProviderClass names exactly the three secrets.
+
+## Decisions to approve
+
+1. **Secrets reach the app as files, through `*_FILE` variables (M6.1).** *Alternative:* GKE Secret Sync → Kubernetes Secret → `env.valueFrom.secretKeyRef`. That needs no code change, but the values would live in etcd and in the pod's environment, and Google's docs recommend the add-on over it. *Rejected:* a shell wrapper that exports the files as variables (it puts a shell in the start path, against M5 decision 1). Putting the Anthropic key into `os.environ` in the service process is the smallest change that leaves the engine untouched. The key never appears in the pod spec. Rotation stays "new version + restart" (D9), so the add-on's auto-rotation stays **off**.
+2. **Uvicorn JSON logging and the `/healthz` access-line filter go in now (M6.2)**, not in M10. Otherwise the M6 acceptance criterion "logs are JSON and parsed in Cloud Logging" holds only for our own lines.
+3. **Resources: requests `cpu: 250m`, `memory: 1Gi`; memory limit = request; no CPU limit** (Autopilot lets the pod burst during startup). Reviews are I/O-bound. About $11.7/month against about $19.8 for D7's suggested 500m. If startup or memory looks tight, I'll measure with `kubectl top` in M6.8 and adjust in M10.
+4. **Cluster:** Autopilot, **regional** `us-central1` (Autopilot clusters are always regional), default release channel, Secret Manager add-on enabled at creation. No other options.
+5. **Secrets:** global secrets with automatic replication. The manifests use `versions/latest`, so a pod restart picks up a rotated version without a manifest change.
+6. **Non-secret identifiers are committed** in the manifests: project ID, image path, App client ID and the allowlisted GitHub account IDs. None of them are secret (checklist), and plain manifests (D10) can't template them. The image is referenced by `:<git-sha>`. M8 will replace it with `kubectl set image`.
+7. **PyYAML moves into the `dev` group explicitly** for the manifest test. It's already in `uv.lock` (it comes in through LangChain), so nothing new is downloaded.
+8. **`automountServiceAccountToken: false`**: the app never calls the Kubernetes API, and the add-on gets its own token for Workload Identity. If the mount fails because of this, I'll switch it to `true`, record why, and change nothing else.
+9. **Who runs what**, as above: all billable or state-changing cloud commands are yours.
+10. **Optional (recommended), M6.8b: one live review through the cluster** (a few cents). Startup proves the App key parses and that an Anthropic key *exists*, but not that the production Anthropic key *works*. You'd run `kubectl port-forward` plus `npx smee-client --target http://127.0.0.1:8080/webhooks/github` (the App still points at smee) and open a tiny PR in `avivops-sandbox`. The pod in GKE then posts the review. Otherwise this is first proven in M7.
+
+## Acceptance criteria
+- The pod is `Running` and `1/1 Ready`, as UID 10001 with a read-only root filesystem. No restarts once stable.
+- `kubectl port-forward` → `GET /healthz` 200; an unsigned `POST /webhooks/github` → 401.
+- Secrets come only from Secret Manager: no `kind: Secret` in the namespace, no secret value in any YAML, in git, in `kubectl describe` or in the container's environment. A **names-only** listing of the environment shows no `JEV_API_KEY`, `LANGFUSE_*`, `ANTHROPIC_API_KEY` or `AVIVOPS_WEBHOOK_SECRET` in the pod spec. The mounted files are readable by UID 10001, checked with `ls -ln` (contents never printed).
+- IAM: `secretAccessor` granted only on the three secrets, only to the `avivops/avivops` KSA principal.
+- Restart works: `kubectl rollout restart` → new pod Ready; the old pod's logs show the drain (`service stopping`, `dropped: 0`) within the grace period.
+- Cloud Logging: the pod's entries are `jsonPayload` with the correct `severity` (INFO, not ERROR), Uvicorn's lines included; no `/healthz` access lines.
+- The image in Artifact Registry is `linux/amd64`, tagged with the commit SHA.
+- `uv run pytest` passes (645 + new tests) offline; `ruff check src/avivops tests/avivops` is clean.
+
+## How we'll verify
+- **Offline (free):** pytest (the `_FILE` loading and its errors, Uvicorn log config and the healthz filter, manifest policy), ruff, `kubectl apply --dry-run=client`, a local amd64 build.
+- **Cluster (free, read-only), M6.8:** `kubectl get/describe pod`; `kubectl exec … -- id`; `ls -ln /run/secrets/avivops`; a Python one-liner printing **sorted environment variable names only**; `kubectl port-forward svc/avivops 8080:80` + `curl`; `kubectl rollout restart` + `kubectl logs --previous`; `gcloud logging read 'resource.type="k8s_container" AND resource.labels.namespace_name="avivops"' --limit 20 --format=json` (checking `jsonPayload.severity`, no `textPayload`); `gcloud secrets get-iam-policy` for each secret; `kubectl top pod`.
+- **Paid, optional (M6.8b):** one simple-path review through smee → port-forward (~$0.01).
+
+## Cost notes
+| Item | Estimate | Source |
+|---|---|---|
+| GKE cluster management fee | $0.10/h ≈ $73/month, **offset by the GKE free tier** ($74.40/month credit per billing account, enough for one Autopilot cluster). Only if this is the billing account's only Autopilot/zonal cluster | GKE pricing page (fetched today) |
+| Autopilot pod (us-central1, general-purpose) | $0.0445 per vCPU-h + $0.0049225 per GiB-h → 250m/1Gi ≈ **$0.016/h ≈ $11.7/month**; 500m/1Gi ≈ $19.8/month; ephemeral storage (1 GiB default) ≈ $0.10/month | GKE pricing page (fetched today) |
+| Artifact Registry | ~0.15 GB compressed image; roughly free (0.5 GB free tier) to a few cents/month as images pile up | **from memory, not verified** (the pricing page didn't load); check before M6.5 |
+| Secret Manager | 3 active versions, a few accesses per pod start: probably within the free tier | **from memory, not verified**; check before M6.7 |
+| Cloud Logging | JSON lines without healthz noise: well within the free ingestion allowance | **from memory, not verified** |
+| Anthropic | $0 in M6; ~$0.01 if you choose M6.8b | M4/M5 measurements |
+
+**M6 total: about $12/month while the pod runs**, plus cents. **To stop paying:** `kubectl delete -f deploy/k8s/` stops pod billing; `gcloud container clusters delete avivops --region us-central1` also stops the cluster fee (if the free tier doesn't cover it). M7 then adds a load balancer forwarding rule and a static IP; their costs are covered in the M7 plan.
+
+## Out of scope (later milestones)
+Static IP, Ingress, managed certificate, DNS, and moving the GitHub webhook to the cloud (M7). CI build/deploy, Workload Identity Federation for Actions, digest pinning (M8). Log-based alerts, uptime check, resource tuning (M10). Readiness failing during the shutdown drain (§8): it doesn't matter with port-forward and is reviewed in M7, when a load balancer sits in front.
+
+## Risks
+- **Mounted-file ownership:** Google's docs don't say whether the add-on honours `fsGroup` or which file mode it uses. If UID 10001 can't read the files, I'll stop and propose a fix (e.g. the add-on's file-permission options, if any) rather than run as root.
+- **Autopilot admission:** Autopilot may reject or change parts of the spec (e.g. grace period limits, resource rounding, the CPU:memory ratio of 1:1–1:6.5). `kubectl apply --dry-run=server` and the actual applied spec will show it, and I'll record any change.
+- **Startup time at 250m CPU:** importing LangChain/LangGraph and building the graph may take tens of seconds. The startup probe allows ~2 minutes.
+- **Trailing newlines in secrets:** handled by stripping in M6.1. Even so, M6.7 creates secrets from files without adding newlines.
+- **Free-tier assumption:** if the billing account already has an Autopilot or zonal cluster, the ~$73/month fee is real. Please confirm before M6.6.
+- **The add-on's GA status** isn't stated in the docs. If `--enable-secret-manager` is refused on the cluster version, the fallback is D9's documented simplification (a Kubernetes Secret from local files, marked temporary), and only with your approval.
+
+---

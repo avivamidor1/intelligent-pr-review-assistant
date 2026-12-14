@@ -14,6 +14,7 @@
 | [07-m3-plan.md](07-m3-plan.md) | The M3 plan (Step B): GitHub App auth, GitHub client, dry-run |
 | [08-m4-plan.md](08-m4-plan.md) | The M4 plan (Step B), implementation notes and local E2E results: review pipeline |
 | [09-m5-plan.md](09-m5-plan.md) | The M5 plan (Step B), container checks and the container E2E results: containerisation |
+| [10-m6-plan.md](10-m6-plan.md) | The M6 plan (Step B): GCP foundation & first GKE deploy |
 
 ---
 
