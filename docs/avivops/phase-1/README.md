@@ -10,6 +10,7 @@
 | [03-roadmap.md](03-roadmap.md) | Milestones M0–M10 with tasks, dependencies, acceptance criteria and tests; progress tracker |
 | [04-external-setup-checklist.md](04-external-setup-checklist.md) | Everything to do outside the repo (GitHub, GCP, DNS, secrets, CI), with doc links |
 | [05-m1-plan.md](05-m1-plan.md) | Repository context vs. review quality (D6 options), and the M1 plan (Step B) |
+| [06-m2-plan.md](06-m2-plan.md) | The M2 plan (Step B) and implementation notes: service skeleton & webhook receiver |
 
 ---
 
@@ -65,7 +66,9 @@ Only the first two block anything; the rest have a default.
 
 ## Current status (2026-12-14)
 - ✅ **M0 done:** baseline restored (158 tests pass), `.DS_Store` ignored, PLAN.md §16 addendum, `ruff` in the dev group.
-- ✅ **M1 done** ([05-m1-plan.md](05-m1-plan.md)): the project context is a per-review input (M1.1), a generic default context (M1.2), the repository-context builder (M1.3), the GitHub PR adapter (M1.4) and the PR comment renderer (M1.5), all offline and tested. M1.6 skipped. Next: **M2**, the service skeleton and webhook receiver (needs Step B planning).
+- ✅ **M1 done** ([05-m1-plan.md](05-m1-plan.md)): the project context is a per-review input (M1.1), a generic default context (M1.2), the repository-context builder (M1.3), the GitHub PR adapter (M1.4) and the PR comment renderer (M1.5), all offline and tested. M1.6 skipped.
+- ✅ **M2 done** ([06-m2-plan.md](06-m2-plan.md)): FastAPI service (`uv run uvicorn avivops.app:app`) with validated env settings and JSON logs (M2.1), webhook size/signature/header checks (M2.2), event filter and the deny-by-default account allowlist on `repository.owner.id` (M2.3), delivery dedupe and the `JobQueue` seam with a recording stub (M2.4). New runtime dependencies: `fastapi`, `uvicorn`; dev: `httpx2`. 351 offline tests pass.
+- Next: **M3**, the GitHub App and GitHub client (needs Step B planning). It needs your external checklist items **G1–G7** and **G11** (allowlist IDs) first (test repository, GitHub App, private key, webhook secret, install on the test repo).
 - In parallel, at your own pace: external checklist items G1–G7 and G11 (test repo, GitHub App, allowlist IDs), and D2 (confirm who hosts DNS for `avivops.com`).
 
 ## Git and session workflow (from M2 on, decided 2026-12-14)

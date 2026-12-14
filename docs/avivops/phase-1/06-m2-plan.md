@@ -1,6 +1,6 @@
 # 06 — M2 plan (Step B): service skeleton & webhook receiver
 
-> Written 2026-12-14 · **Status: approved 2026-12-14** (test client uses `httpx2`, dev-only — see M2.1 notes).
+> Written 2026-12-14 · **Status: approved 2026-12-14; M2.1–M2.5 ✅ 2026-12-14. M2 complete.** Implementation notes at the end.
 > Branch: `avivops/m2-webhook-service` (from `main` at `2868139`).
 
 ## Goal
@@ -91,3 +91,24 @@ Worker threads, coalescing and graceful drain (M4, D3) · GitHub auth and API ca
 - **Fixture realism** (above), until M4.
 - **Reading the body as a stream** to enforce the limit relies on Starlette's request API; I'll test both with and without `Content-Length`, and with a lying `Content-Length`.
 - **Module-level `app` with lazy settings:** tests must inject settings and the queue through `create_app`, never through env side effects. That keeps the tests independent of the developer's shell.
+
+---
+
+## Implementation notes (M2.1–M2.4 — 2026-12-14)
+
+What was built differs from the plan above in these details, each approved in its Step C or found by a test:
+
+- **Test client dependency:** Starlette 1.10's `TestClient` expects `httpx2`, and warns that using `httpx` is deprecated. `httpx2` is in the **dev** group only; the runtime keeps the engine's `httpx`. Versions at the time: `fastapi` 0.168.0 (which now also brings `opentelemetry-api`, inactive unless tracing is configured), `starlette` 1.10.0, `uvicorn` 0.56.0.
+- **No API docs pages:** `/docs`, `/redoc` and `/openapi.json` are turned off; the service has two machine-facing endpoints.
+- **Responses:** `202 {"status":"queued","job_id"}` · `200 {"status":"duplicate"}` · `200 {"status":"logged"}` (`ping`, `installation*`) · `200 {"status":"ignored","reason"}` · `400`/`401`/`413` `{"status":"rejected","reason"}` · `503 {"status":"rejected","reason":"queue_full"}`. Ignored events answer `200`, not `204`, so the reason is visible in GitHub's delivery log.
+- **Ignored reasons:** `unsupported_event`, `unsupported_action`, `malformed_payload`, `account_not_allowed`, `pr_not_open`, `draft`, checked in that order. The allowlist comes **before** the draft and state checks, so nothing about a non-allowlisted account's PRs is considered further.
+- **Strict payload models:** the Pydantic models for the fields read run in strict mode. A test showed that lax mode accepted `"55501"` as an ID and `"yes"` as a draft flag. A malformed `pull_request` payload is `200 ignored: malformed_payload`, and the log names the bad fields (e.g. `pull_request.head.sha`), never their values.
+- **Header values:** `X-GitHub-Event` and `X-GitHub-Delivery` must be 1–100 characters of `[A-Za-z0-9_.-]`, otherwise `400`. Rejected requests log the delivery ID only if it has that shape, so nothing unverified is echoed into the logs.
+- **Dedupe:** the delivery ID is claimed right after the request checks and **before** the filter, so a repeated delivery is `duplicate` whatever it was (also a repeated `ping`). A request that fails the signature check claims nothing. Claim = check and record in one locked step; it's released only on `503`.
+- **`RecordingJobQueue` is capped at 1,000 jobs**, so an M2 build left running can't grow forever; past that it answers `503`. M4 replaces it.
+- **Log fields** added to the allowlist in `logging.py`: `allowed` (is this account on the allowlist; on `installation*` lines it's how you check the IDs) and `fields` (names of malformed fields). Log level names: `severity` is used instead of `level`, because it's the field Cloud Logging reads.
+- **Settings:** `load_settings` re-raises Pydantic errors as `SettingsError` with the variable names only (`from None`), because Pydantic's message can contain the input value.
+- **Lint:** `ruff check src/avivops tests/avivops` is clean. `ruff format` isn't used: the M1 files don't follow it either, and reformatting them belongs to M8.1.
+- **Tests:** 351 pass (158 engine + 193 AvivOps, 95 of them new in M2). A shared `tests/avivops/conftest.py` signs requests with a test secret.
+- **Fixtures:** `tests/avivops/fixtures/webhooks/` are hand-built (see its README); M4 captures real deliveries.
+- **Checked by hand on a real `uvicorn`:** `/healthz`; a bad config exits with code 3 and names the variable; signed fixtures sent with `curl` + `openssl` gave `202 queued`, `200 duplicate`, `200 ignored: draft`, `200 logged`, and a wrong signature `401`, with the JSON log lines shown in the PR.
