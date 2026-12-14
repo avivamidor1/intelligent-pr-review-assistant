@@ -119,3 +119,24 @@ Docker (M5) · readiness probe and `terminationGracePeriodSeconds` (M6, the drai
 - **`performed_via_github_app` on our own comments** (decision 2): to be confirmed live in M4.4.
 - **Lost reviews on restart** (D3 limitation, accepted): waiting jobs are dropped at shutdown; the next push or a manual redelivery retries.
 - **smee.io is a third-party relay** that sees your test repository's deliveries during development; it's never used in production (M7 switches to the real URL).
+
+---
+
+## Local E2E results (M4.4 — 2026-12-14)
+
+Service: `uvicorn` on `127.0.0.1:8010` (port 8000 was taken by another local process), started with `.env` loaded and `JEV_API_KEY` removed from its environment (D13); 2 workers; webhooks forwarded by `smee-client` to `/webhooks/github`. Test PR: [avivamidor1/avivops-sandbox#2](https://github.com/avivamidor1/avivops-sandbox/pull/2), a one-file docs change (`docs/e2e-note.md`), branch `m4-e2e`.
+
+| Step | What happened | Result |
+|---|---|---|
+| e (happened first) | PR opened while `.env` held a key Anthropic rejects (`401 authentication_error`, confirmed with a free models call) | `fatal` → failure notice with `state=failed` marker and job reference; log: `error_type: AnthropicAuthenticationError` + frames, no message ✅ |
+| a | Key fixed, service restarted; PR closed + reopened (same commit) | the failed commit was retried: `full`, risk low, 11.1 s; the **same** comment updated ✅ |
+| b | One push | `full`, 7.6 s; same comment, marker = new SHA ✅ |
+| c | Two pushes ~2 s apart | the first job was flagged superseded and stopped **before the engine** (2.4 s, no LLM cost); the second reviewed (7.5 s); still one comment, latest SHA ✅ |
+| d | Close + reopen (same commit) | `closed` ignored; `reopened` → `skipped: already_reviewed`, 1.0 s, no LLM call ✅ |
+| f | PR closed | `ignored: unsupported_action`; service stopped with `dropped: 0` ✅ |
+
+- **Decision 2 confirmed:** GitHub fills `performed_via_github_app.client_id` on comments created with our installation token; it equals `AVIVOPS_GITHUB_APP_CLIENT_ID`. Author: `avivops-review-bot[bot]` (type Bot).
+- **Cost:** three engine runs on the simple path; the trace reports ~$0.008 for one (Opus 5.5, prompt cache hit).
+- **Context:** the comment's provenance reads "AGENTS.md, file tree, README.md. No core paths are defined" (from the base commit).
+- **Logs:** both service logs searched for the PR title, file text, `ghs_`/`ghu_` tokens, `BEGIN RSA`, `sk-ant` and `Bearer`: no matches.
+- **Recorded fixture:** the real `opened` delivery, fetched from the App's delivery log, trimmed into `tests/avivops/fixtures/webhooks/pull_request.opened.recorded.json`; `classify` tests run on it (closes M2's hand-built-fixtures limitation).

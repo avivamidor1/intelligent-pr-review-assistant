@@ -37,6 +37,33 @@ def decide(event: str, payload: dict[str, Any], allowed: frozenset[int] = ALLOWE
 # --- pull_request: what gets reviewed -----------------------------------------------------
 
 
+def test_recorded_delivery_is_reviewed_with_the_right_target() -> None:
+    # A real `pull_request.opened` delivery to the test App (M4.4), trimmed: the hand-built
+    # fixtures' shape holds for what GitHub actually sends.
+    payload = load("pull_request.opened.recorded")
+    owner = payload["repository"]["owner"]["id"]
+    decision = decide("pull_request", payload, frozenset({owner}))
+    assert decision.kind == "review" and decision.target is not None
+    target = decision.target
+    assert (target.installation_id, target.repo_id, target.owner_id) == (
+        payload["installation"]["id"],
+        payload["repository"]["id"],
+        owner,
+    )
+    assert (target.repo_full_name, target.pr_number, target.head_sha, target.action) == (
+        payload["repository"]["full_name"],
+        payload["number"],
+        payload["pull_request"]["head"]["sha"],
+        "opened",
+    )
+
+
+def test_recorded_delivery_is_denied_when_not_allowlisted() -> None:
+    decision = decide("pull_request", load("pull_request.opened.recorded"), frozenset({OWNER_ID}))
+    assert (decision.kind, decision.reason) == ("ignored", "account_not_allowed")
+
+
+
 @pytest.mark.parametrize(
     "name", ["pull_request.opened", "pull_request.synchronize", "pull_request.ready_for_review"]
 )

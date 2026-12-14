@@ -1,0 +1,77 @@
+{
+  "action": "opened",
+  "number": 2,
+  "pull_request": {
+    "id": 5818270853,
+    "number": 2,
+    "state": "open",
+    "locked": false,
+    "title": "Add an E2E note",
+    "draft": false,
+    "merged": false,
+    "created_at": "2026-12-14T09:23:21Z",
+    "updated_at": "2026-12-14T09:23:21Z",
+    "commits": 1,
+    "additions": 3,
+    "deletions": 0,
+    "changed_files": 1,
+    "user": {
+      "login": "avivamidor1",
+      "id": 244378688,
+      "type": "User"
+    },
+    "head": {
+      "label": "avivamidor1:m4-e2e",
+      "ref": "m4-e2e",
+      "sha": "50ec9fec39fd7e1ef6bbb0d32168d1bca9ac4fc8",
+      "repo": {
+        "id": 1495155491,
+        "name": "avivops-sandbox",
+        "full_name": "avivamidor1/avivops-sandbox",
+        "private": true,
+        "owner": {
+          "login": "avivamidor1",
+          "id": 244378688,
+          "type": "User"
+        }
+      }
+    },
+    "base": {
+      "label": "avivamidor1:main",
+      "ref": "main",
+      "sha": "c1b1f251fd2d4ec5b5dced483a84d0b46967e96d",
+      "repo": {
+        "id": 1495155491,
+        "name": "avivops-sandbox",
+        "full_name": "avivamidor1/avivops-sandbox",
+        "private": true,
+        "owner": {
+          "login": "avivamidor1",
+          "id": 244378688,
+          "type": "User"
+        }
+      }
+    }
+  },
+  "repository": {
+    "id": 1495155491,
+    "name": "avivops-sandbox",
+    "full_name": "avivamidor1/avivops-sandbox",
+    "private": true,
+    "default_branch": "main",
+    "owner": {
+      "login": "avivamidor1",
+      "id": 244378688,
+      "type": "User"
+    }
+  },
+  "installation": {
+    "id": 192455962,
+    "node_id": "MDIzOkludGVncmF0aW9uSW5zdGFsbGF0aW9uMTkyNDU1OTYy"
+  },
+  "sender": {
+    "login": "avivamidor1",
+    "id": 244378688,
+    "type": "User"
+  }
+}
