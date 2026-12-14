@@ -1,0 +1,104 @@
+# Deploy (M8.5, docs/avivops/phase-1/12-m8-plan.md decisions 2–5, 7, 10): on a merge to main
+# that can change the image or the manifests, run CI, then build, smoke-test and push
+# <image>:<12-hex SHA>, and deploy it with deploy/deploy.sh, which keeps the paused or live
+# state. Google access through Workload Identity Federation (no key); the provider only admits
+# this workflow on main in the production environment (M8.4).
+name: deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "deploy/**"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+# One deploy at a time, never cancelled midway. GitHub keeps only the newest waiting run,
+# which deploys the latest main.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+# Not secret (M6 decision 6, M8 decision 10): committed and reviewed like the manifests.
+env:
+  PROJECT_ID: aviv-517610
+  REGION: us-central1
+  CLUSTER: avivops
+  REGISTRY: us-central1-docker.pkg.dev
+  IMAGE_REPO: us-central1-docker.pkg.dev/aviv-517610/avivops/avivops
+  WIF_PROVIDER: projects/936912439652/locations/global/workloadIdentityPools/github/providers/github-actions
+  DEPLOY_SA: github-deployer@aviv-517610.iam.gserviceaccount.com
+  AVIVOPS_URL: https://api.avivops.com
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  deploy:
+    name: deploy
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # the OIDC token for Workload Identity Federation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Image name
+        id: image
+        run: echo "ref=${IMAGE_REPO}:${GITHUB_SHA::12}" >>"$GITHUB_OUTPUT"
+
+      - name: Authenticate to Google Cloud (WIF through the deploy service account)
+        id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+          token_format: access_token
+
+      - name: Log in to Artifact Registry
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: printf '%s' "$ACCESS_TOKEN" | docker login -u oauth2accesstoken --password-stdin "https://${REGISTRY}"
+
+      - name: Build (linux/amd64)
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: docker build --platform linux/amd64 -t "$IMAGE" .
+
+      - name: Smoke test the image to be pushed
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: deploy/smoke-test.sh "$IMAGE"
+
+      - name: Push
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: docker push "$IMAGE"
+
+      - name: GKE credentials
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3.0.0
+        with:
+          cluster_name: ${{ env.CLUSTER }}
+          location: ${{ env.REGION }}
+          project_id: ${{ env.PROJECT_ID }}
+
+      - name: Deploy (keeps the paused or live state)
+        env:
+          IMAGE: ${{ steps.image.outputs.ref }}
+        run: deploy/deploy.sh "$IMAGE"

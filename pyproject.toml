@@ -43,3 +43,18 @@ dev = [
     "pyyaml>=6.0.3",
     "ruff>=0.17.7",
 ]
+
+# Pinned lint rules (M8.1, docs/avivops/phase-1/12-m8-plan.md decision 1). Without this, ruff
+# uses its built-in default set, which changes between releases. Classic base (syntax errors,
+# pyflakes) + import sorting, pyupgrade, bugbear, simplify: rules that catch bugs or dead code.
+# No line-length rule (E501) and no `ruff format`: the code keeps its existing layout.
+[tool.ruff]
+target-version = "py312"
+# Only the import sorter wraps at this width (E501 isn't selected); 120 keeps today's imports.
+line-length = 120
+# Source roots for first-party detection: not ".", where the local langfuse/ compose folder
+# would make the `langfuse` package look first-party.
+src = ["src"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM"]

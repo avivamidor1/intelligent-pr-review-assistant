@@ -8,13 +8,16 @@
 # same slim Python base, runs as a non-root numeric user and needs no writable filesystem.
 # No secret is ever an ARG, ENV or file here: all configuration arrives at run time, and the
 # GitHub App private key is a mounted file named by AVIVOPS_GITHUB_APP_PRIVATE_KEY_PATH.
-# Base images are pinned by tag; digests and automated updates come in M8 (decision 5).
+# Base images are pinned by tag and multi-arch index digest (M8.3), so a rebuild uses the same
+# bytes on amd64 (GKE) and arm64 (a Mac). Dependabot proposes updates to both (.github/dependabot.yml).
+# Each image is named once, on a literal FROM line, which is what Dependabot's Docker updater reads.
 
-ARG PYTHON_IMAGE=python:3.12-slim-trixie
+# ---------------------------------------------------------------------------- bases
+FROM python:3.12-slim-trixie@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS python-base
+FROM ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0 AS uv
 
 # ---------------------------------------------------------------------------- builder
-FROM ghcr.io/astral-sh/uv:0.13.6 AS uv
-FROM ${PYTHON_IMAGE} AS builder
+FROM python-base AS builder
 
 COPY --from=uv /uv /usr/local/bin/uv
 
@@ -39,7 +42,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-editable
 
 # ---------------------------------------------------------------------------- runtime
-FROM ${PYTHON_IMAGE} AS runtime
+FROM python-base AS runtime
 
 LABEL org.opencontainers.image.title="avivops" \
       org.opencontainers.image.description="AvivOps PR review service (GitHub App webhook receiver + review worker)" \

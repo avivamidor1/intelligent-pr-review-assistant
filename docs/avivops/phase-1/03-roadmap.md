@@ -35,7 +35,7 @@ flowchart LR
 | M5 | Containerisation | ✅ ([09-m5-plan.md](09-m5-plan.md)) | Docker (installed) |
 | M6 | GCP foundation & first GKE deploy | ✅ ([10-m6-plan.md](10-m6-plan.md)) | gcloud, APIs, cluster, Artifact Registry, Secret Manager |
 | M7 | Domain, Ingress & HTTPS | ✅ ([11-m7-plan.md](11-m7-plan.md)) | DNS record in Cloud DNS, static IP |
-| M8 | CI/CD with GitHub Actions | ⬜ | Workload Identity Federation |
+| M8 | CI/CD with GitHub Actions | 🟨 ([12-m8-plan.md](12-m8-plan.md); post-merge checks pending) | Workload Identity Federation |
 | M9 | E2E tests | ⬜ | Test-repo token as Actions secret |
 | M10 | Operational readiness & Phase 2 backlog | ⬜ | Budget alert, alerting channel |
 
@@ -188,10 +188,15 @@ M1 and M2 are independent and can be done in either order. M5 (Dockerfile) techn
 - **Objective:** every PR is tested; every merge to `main` is built and deployed automatically.
 - **Why:** repeatable, auditable deployments; no laptop-only knowledge.
 - **Tasks:**
-  - **M8.1** `ci.yml`: on PR and push — `uv sync --frozen`, `ruff check`, `pytest` (offline; no secrets needed). First pin a `[tool.ruff]` rule set in `pyproject.toml` and fix or explicitly ignore the 23 current findings.
-  - **M8.2** *(you, guided)* Workload Identity Federation: pool + GitHub OIDC provider restricted to `avivamidor1/intelligent-pr-review-assistant`; deploy service account with Artifact Registry writer + GKE developer roles.
-  - **M8.3** `deploy.yml`: on push to `main` — tests → `docker build` → push `:<sha>` → get GKE credentials → `kubectl apply -f deploy/k8s` + `kubectl set image` → `kubectl rollout status` → `curl /healthz`. `concurrency` group so deploys never overlap.
-  - **M8.4** Branch protection on `main` requiring CI (recommended).
+  - *As built (numbering follows [12-m8-plan.md](12-m8-plan.md); M8.0 was the plan):*
+  - ✅ **M8.1** *(done 2026-12-14)* `[tool.ruff]`: `E4, E7, E9, F, I, UP, B, SIM`, py312, `line-length = 120` (import wrapping only), `src = ["src"]`. 8 findings fixed (imports, PEP 695 generics in `llm.py`, `zip(strict=…)`, one justified `noqa`); `ruff check .` covers the whole repository.
+  - ✅ **M8.2** *(done 2026-12-14)* `ci.yml` on PRs (and `workflow_call`/`workflow_dispatch`): `lint-test` (`uv sync --frozen`, `ruff check .`, `pytest`) and `image` (linux/amd64 build + `deploy/smoke-test.sh`, the M5.4 checks automated). No secrets, `contents: read`, actions pinned by SHA.
+  - ✅ **M8.3** *(done 2026-12-14)* Base images pinned by tag + multi-arch digest; `.github/dependabot.yml` (weekly, Docker base images and Actions only).
+  - ✅ **M8.4** *(you, done 2026-12-15)* WIF pool `github` + provider `github-actions` (condition: repository ID, `refs/heads/main`, `deploy.yml`, environment `production`); service account `github-deployer` (AR writer on `avivops`, `container.developer`, `workloadIdentityUser` for this repository only; no keys); AR cleanup policy (keep 10, delete > 30 days); environment `production` (branch `main` only, no reviewer).
+  - ✅ **M8.5** *(done 2026-12-15)* `deploy/deploy.sh`: **keeps the paused or live state**. It never creates or deletes the Ingress, applies the Deployment with the new image in one rollout (`kubectl set image --local`), and if it was paused, verifies the rollout then scales back to 0 (also on failure); if live, checks HTTPS. `deploy.yml`: on push to `main` (paths filter) and on demand, `ci.yml` → WIF auth → build → smoke test → push `:<sha12>` → GKE credentials → `deploy.sh`; `concurrency: deploy-production`. *Deviation from the original task text:* `kubectl apply -f deploy/k8s` + `kubectl set image` would restart twice and first run the stale bootstrap tag.
+  - ✅ **M8.6** *(done 2026-12-14)* Pre-merge checks: a real paused-path `deploy.sh` run from the laptop (~2½ min cold start, back to 0); the CI gate on a throwaway PR (red at Ruff, then red at the tests; `image` green).
+  - ✅ **M8.7** *(done 2026-12-15)* Docs, limitations carried forward, PR.
+  - ⬜ **M8.8** *(after the merge)* The merge's own deploy run, the `main` ruleset requiring `lint-test` and `image` (G9), one live deploy; results in a docs-only PR.
 - **Deliverables:** green pipeline; deploy by merge.
 - **Dependencies:** M7 (needs the target environment), M8.1 can start right after M2.
 - **External actions:** WIF setup, repo variables (project, region, cluster, AR repo), branch protection.
@@ -233,6 +238,6 @@ M1 and M2 are independent and can be done in either order. M5 (Dockerfile) techn
 |---|---|---|---|
 | Unit | engine (existing 158), adapter, renderer, signature, filter, auth, client | CI on every PR | No |
 | Integration | FastAPI app + queue + fake GitHub + fake engine | CI on every PR | No |
-| Container smoke | image starts, `/healthz` | CI on deploy | No |
-| Deployment verification | rollout status + `/healthz` over HTTPS | deploy workflow | No |
+| Container smoke | image starts read-only as UID 10001, `/healthz` 200, unsigned webhook 401, clean SIGTERM, no secrets in logs (`deploy/smoke-test.sh`) | CI on every PR, and on the exact image before each push | No |
+| Deployment verification | rollout status (readiness = `/healthz`) and the image check; HTTPS `/healthz` 200 + unsigned webhook 401 when live (`deploy/deploy.sh`) | deploy workflow | No |
 | E2E | real PR in test repo → real comment | after deploy / manual | Yes (cents) |

@@ -38,7 +38,10 @@ spec:
           type: RuntimeDefault
       containers:
         - name: avivops
-          # The tag is the commit whose source is in the image; M8 replaces it per deploy.
+          # Bootstrap tag only (M6). From M8 on, deploy/deploy.sh (run by deploy.yml) sets the
+          # image of each merge's commit, so the cluster runs a newer tag than this file. Never
+          # `kubectl apply -f deploy/k8s/` by hand: it would roll the image back to this tag.
+          # Resume = apply 60-ingress.yaml + scale to 1 (deploy/k8s/README.md).
           image: us-central1-docker.pkg.dev/aviv-517610/avivops/avivops:ef5a8ee13eb3
           imagePullPolicy: IfNotPresent
           ports:

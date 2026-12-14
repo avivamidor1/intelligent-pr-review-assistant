@@ -27,7 +27,6 @@ from typing import Any
 
 from langchain_core.runnables import RunnableConfig
 
-
 _REQUIRED_ENV = ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL")
 
 # The Anthropic SDK's own OpenTelemetry scope: a duplicate of the LangChain generation.
