@@ -1,6 +1,6 @@
 # 09 — M5 plan (Step B): containerisation
 
-> Written 2026-12-14 · **Status: approved 2026-12-14, with decisions 1–10 as proposed.**
+> Written 2026-12-14 · **Status: approved 2026-12-14, with decisions 1–10 as proposed. M5.0–M5.6 ✅ 2026-12-14. M5 complete.**
 > Branch: `avivops/m5-container` (from `main` at `ca606f7`).
 
 ## Goal
@@ -152,3 +152,21 @@ docker run -d --name avivops-m5-e2e --read-only --cap-drop ALL --security-opt no
 - **Cost:** two simple-path engine runs (M4.4 measured ~$0.008 per run).
 - **Logs:** no WARNING or ERROR lines. The full container log was searched for the PR's file text, `ghs_`/`ghu_`, `BEGIN RSA`, `PRIVATE KEY`, `sk-ant`, `Bearer`, and for the real webhook secret and Anthropic key values (without printing them): **0 matches** each.
 - The sandbox branch `m5-container-e2e` is left in place, PR #3 closed (as with M4's `m4-e2e`).
+
+---
+
+## Implementation notes and limitations carried forward (M5.6 — 2026-12-14)
+
+As built, the plan above held without changes; the details:
+
+- **Files:** `src/avivops/__main__.py`, `.dockerignore`, `Dockerfile`; tests `tests/avivops/test_main.py` (PORT handling, Uvicorn stubbed) and `tests/avivops/test_dockerignore.py`. No new dependencies. 645 offline tests pass; `ruff check src/avivops tests/avivops` clean.
+- **Build:** `docker build -t avivops:dev .` from the repository root; the build context is 35 files (checked with a decoy `.pem` in `src/`, which was excluded).
+- **Decision 8:** no tmpfs was needed; the service runs on a fully read-only root filesystem.
+- **Risk "key-file permissions":** didn't occur under Docker Desktop (a `600` key was readable by UID 10001).
+
+Carried into M6 and later:
+- **Architecture:** GKE Autopilot runs `linux/amd64` by default; build and push with `--platform linux/amd64` (verified to build in M5.4).
+- **Kubernetes manifest (M6):** `securityContext` with `runAsNonRoot: true`, `runAsUser/runAsGroup: 10001`, `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`; the App key as a secret **file** at the path in `AVIVOPS_GITHUB_APP_PRIVATE_KEY_PATH` (readable by UID/GID 10001, e.g. via `fsGroup`); `containerPort: 8080`; `terminationGracePeriodSeconds` above `AVIVOPS_DRAIN_TIMEOUT_S` (90 s), from M4. `JEV_API_KEY` and Langfuse keys must not be set (D13).
+- **Logs:** Uvicorn's own lines (startup, access log, startup traceback) are plain text; Cloud Logging will store them as text entries. JSON formatting for them, and quieting `/healthz` probe access lines, are left to M6/M10.
+- **Base images:** pinned by tag only; digest pinning with automated updates in M8.
+- **Container smoke test** is manual (commands in this file); M8 automates it.
