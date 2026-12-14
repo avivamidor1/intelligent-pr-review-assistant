@@ -7,6 +7,11 @@ Only the fields in `LOG_FIELDS` are written from a record's `extra`; anything el
 That makes it impossible to log a payload, a diff or a token by passing it as an extra by
 accident. The message itself is the caller's responsibility: never put PR content, the
 signature or the secret in it (architecture §7, "Logs").
+
+Errors from a review job are logged with `error_fields(exc)`: the exception's class name and
+its stack frames (file, line, function), never its message, which can quote PR content (a
+Pydantic error repeats its input; an engine error may quote a diff). Don't pass `exc_info`
+for those: the formatter would print the message (08-m4-plan.md, decision 5).
 """
 
 from __future__ import annotations
@@ -14,7 +19,9 @@ from __future__ import annotations
 import json
 import logging
 import sys
+import traceback
 from datetime import UTC, datetime
+from pathlib import Path
 
 LOGGER_NAME = "avivops"
 
@@ -43,9 +50,18 @@ LOG_FIELDS = (
     "attempt",
     "wait_s",
     "duration_ms",
+    # M4.1: the worker queue
+    "replaced_job_id",
+    "queued",
+    "running",
+    "workers",
+    "dropped",
+    "error_type",
+    "stack",
 )
 
 _HANDLER_MARK = "_avivops_json_handler"
+MAX_STACK_FRAMES = 30  # the innermost frames, where the error happened
 
 
 class JsonFormatter(logging.Formatter):
@@ -79,3 +95,12 @@ def configure_logging(level: int = logging.INFO) -> None:
         handler.setFormatter(JsonFormatter())
         setattr(handler, _HANDLER_MARK, True)
         logger.addHandler(handler)
+
+
+def error_fields(exc: BaseException) -> dict[str, object]:
+    """Log fields for an error, without its message: `error_type` and `stack` (frames only)."""
+    frames = traceback.extract_tb(exc.__traceback__)[-MAX_STACK_FRAMES:]
+    return {
+        "error_type": type(exc).__qualname__,
+        "stack": [f"{Path(frame.filename).name}:{frame.lineno} in {frame.name}" for frame in frames],
+    }
