@@ -193,6 +193,9 @@ Each decision answers: problem · why needed · alternatives · why this option 
 - **Alternatives:** Gateway API (the newer Kubernetes API, also supported on GKE; slightly more objects); nginx-ingress + cert-manager/Let's Encrypt (more moving parts to run); `LoadBalancer` Service with TLS in the app (you manage certs).
 - **Why:** GKE Ingress provisions a Google external Application Load Balancer; `ManagedCertificate` provisions and renews TLS automatically. Fewest components we operate.
 - **Ops:** the certificate only becomes **Active** after the DNS A record points at the reserved IP (can take tens of minutes). The LB health check uses the pod's readiness probe path (`/healthz`).
+- **As built (M7):** Ingress `avivops` (annotation `kubernetes.io/ingress.class: gce`; `spec.ingressClassName` isn't supported with managed certificates) on the global static IP `avivops-ip` (`34.117.122.90`), one host rule `api.avivops.com` → Service `avivops`; other hosts and the bare IP get GKE's default 404 backend. `ManagedCertificate` `avivops` (Google Trust Services, 45-day certificates). FrontendConfig: HTTP → HTTPS with 308. Container-native load balancing (NEGs; GKE adds the annotation by default on this Autopilot cluster). The LB health check is set **explicitly** in a BackendConfig (HTTP `/healthz` on 8080), because GKE derives it from the readiness probe only if pods exist when the Ingress is created, and the workload is usually paused. Uvicorn trusts `X-Forwarded-For` only from the Google Front End ranges and the LB's own IP (`FORWARDED_ALLOW_IPS`), so logs show the real client. DNS is a Cloud DNS zone in the same project.
+- **Cost control (M7):** the LB isn't run 24/7. Pausing deletes only the Ingress (no forwarding-rule charges) and scales the pod to 0; the IP ($0.01/h while unattached) and the certificate are kept, and a resume takes ~5½ min (`deploy/k8s/README.md`).
+- **Note (2026-12-14):** Google has put GKE Ingress in maintenance mode and recommends the Gateway API. Ingress stays for Phase 1; moving the edge to Gateway API + Certificate Manager is in the Phase 2 backlog (only the edge objects change).
 - **Phase:** 1.
 
 ### D9 — Secrets in Secret Manager, mounted via the GKE Secret Manager add-on with Workload Identity
@@ -260,8 +263,8 @@ tests/avivops/                   # NEW: unit + integration tests (offline), reco
 tests/e2e/                       # NEW: E2E script run by a workflow against the deployed service
 Dockerfile, .dockerignore        # NEW
 deploy/k8s/                      # NEW: 00-namespace, 10-serviceaccount, 20-secretproviderclass,
-                                 #      30-deployment, 40-service, README (M6); ingress,
-                                 #      managed-certificate, backendconfig/healthcheck (M7)
+                                 #      30-deployment, 40-service, README (M6); 35-backendconfig,
+                                 #      50-managedcertificate, 51-frontendconfig, 60-ingress (M7)
 .github/workflows/ci.yml         # NEW: tests on PR / push
 .github/workflows/deploy.yml     # NEW: build, push, deploy on main
 .github/workflows/e2e.yml        # NEW: manual / post-deploy E2E
@@ -290,7 +293,7 @@ Nothing is written to disk; the container filesystem can be read-only. **Data pr
 
 | Boundary | Threat | Control |
 |---|---|---|
-| Internet → LB | Eavesdropping, spoofing | HTTPS only (managed cert); HTTP→HTTPS redirect or HTTP disabled |
+| Internet → LB | Eavesdropping, spoofing | HTTPS only (managed cert); HTTP→HTTPS 308 redirect at the LB; only the host `api.avivops.com` reaches the app *(M7)*. The client IP is taken from `X-Forwarded-For` only behind trusted Google Front Ends, and is used for logging only |
 | LB → `/webhooks/github` | Forged events, replay, oversized bodies | HMAC-SHA256 over the **raw body** with the webhook secret, constant-time compare; reject missing/invalid signature with 401; body-size limit; delivery-ID dedupe |
 | Who can trigger paid reviews | Cost abuse by unknown installers (the App is public) | **Required** allowlist of account IDs (`repository.owner.id`), deny by default, checked before any token is minted or job enqueued |
 | AvivOps → GitHub | Token leakage, over-privilege | Minimal App permissions; installation tokens are short-lived, never logged, kept in memory; private key only in Secret Manager |
@@ -323,7 +326,7 @@ Auth model in Phase 1: **there are no AvivOps user accounts.** GitHub is the ide
 | Engine degraded / fallback | Post the review with a visible "degraded"/"rule-based fallback" note |
 | Engine fatal (e.g. Anthropic 401, bug) | Post a short "AvivOps could not review this commit" comment with the job ID, marked `state=failed` so the same commit is retried later; log the error type and stack frames, never the message (it can quote PR content) *(M4)* |
 | Comment post fails | Retry; if it still fails, log with severity ERROR (review is lost; next push retries) |
-| Pod SIGTERM (deploy, eviction) | Stop accepting (readiness → fail), drain in-flight jobs up to grace period; queued jobs lost (Phase 1 limitation, D3) |
+| Pod SIGTERM (deploy, eviction) | Stop accepting (readiness → fail), drain in-flight jobs up to grace period; queued jobs lost (Phase 1 limitation, D3). *As verified in M7.3:* Uvicorn closes its listening socket before the lifespan drain, so `/healthz` and webhooks are refused during the drain, and the probes and LB health check fail. With one replica, deliveries during a restart get a 502 from the LB; redeliver or push again |
 | Missing/invalid configuration at startup | Process exits immediately → pod CrashLoopBackOff, visible in `kubectl` and logs (fail fast) |
 
 Every job has an overall deadline (`AVIVOPS_JOB_TIMEOUT_S`, 10 minutes by default). *As built in M4:* it's checked between the job's steps; Python can't stop a thread, so a running engine call isn't interrupted and is bounded by the Anthropic SDK's own timeouts and retries. Isolating the engine (a subprocess or a separate worker Deployment) belongs to the Phase 2 durable-queue work.

@@ -1,6 +1,6 @@
 # 11 — M7 plan (Step B): Domain, Ingress & HTTPS
 
-> Written 2026-12-14 · **Status: approved 2026-12-14**, decisions 1–7 as proposed, with one adjustment on cost control: the budget stays at ₪70 (₪85 at most), and the load balancer doesn't run 24/7. **Pausing deletes the Ingress** (no forwarding-rule charges) and resuming re-applies it; the static IP and the `ManagedCertificate` are kept for fast restarts (decision 9, "Cost").
+> Written 2026-12-14 · **Status: done 2026-12-14** (M7.0–M7.6; results and limitations under "Implementation notes"). Approved 2026-12-14, decisions 1–7 as proposed, with one adjustment on cost control: the budget stays at ₪70 (₪85 at most), and the load balancer doesn't run 24/7. **Pausing deletes the Ingress** (no forwarding-rule charges) and resuming re-applies it; the static IP and the `ManagedCertificate` are kept for fast restarts (decision 9, "Cost").
 > Branch: `avivops/m7-ingress-https` (from `main` at `9828ac8`).
 
 ## Goal
@@ -184,3 +184,17 @@ You applied `deploy/k8s/` (pod scaled 0 → 1 by the manifest) at about 16:08 UT
 - **Client IPs:** the two deliveries' access lines show `9.234.106.57` and `9.234.98.191`. Both are inside GitHub's published webhook ranges (`gh api meta` → `hooks`: `9.234.106.48/28`, `9.234.98.176/28`). That confirms decision 3 against real GitHub traffic.
 - **Logs:** a scan of the pod's last hour for token prefixes (`ghs_`, `sk-ant`), private-key headers and the PR's title found **0** matches. Pod `1/1`, 0 restarts.
 - No smee and no port-forward were involved. Estimated cost: about $0.01. You close PR #5 (unmerged) and pause when convenient.
+
+### M7.6: docs and limitations carried forward (2026-12-14)
+Docs updated: the phase README (status, D2/Q2 answered, this file listed), roadmap M7 ✅ as built, checklist C8, D2, D4, D5, G4b and G10 done, architecture D8 (as built, cost control, the maintenance-mode note), §5 (the M7 files), §7 (internet → LB) and §8 (SIGTERM, as verified), the corrected M6 drain note, and `deploy/k8s/README.md` (the new files, "Public endpoint" checks, and "Pause and resume" rewritten per decision 9 with the measured times). All acceptance criteria above are met. No code or dependency changes in M7. Deviations from the plan text: the NEG annotation is pinned to GKE's own string (M7.3), and the pause/resume cycle ran before the webhook move. 697 offline tests pass; `ruff check src/avivops tests/avivops` is clean. The workload was left **paused** (Ingress deleted, pod at 0, IP reserved).
+
+Carried into M8 and later:
+- **Certificate renewal while paused:** Google-managed certificates here last 45 days (the current one expires **2027-01-28**). Renewal starts about 30 days before expiry (from about **2026-12-29**) and needs the load balancer serving the certificate. Resume for a while in that window, then check `gcloud compute ssl-certificates list` shows a later expiry. If a resume finds it expired or failed, wait for re-provisioning (up to ~60–90 min) or delete and re-apply `50-managedcertificate.yaml`. M10: an expiry reminder.
+- **Deliveries while paused or restarting fail** (no LB, or a 502 during the drain with one replica). GitHub doesn't retry them; redeliver from *Recent Deliveries* or push again. M9's E2E must resume first and wait for HTTPS 200 (~5½ min from a pause, ~11 min the first time).
+- **Idle cost:** about $7.3/month for the reserved IP even when everything is paused; each hour of testing adds about $0.04. Deleting the IP saves that, but a return then needs a new A record and certificate.
+- **M8's deploy job** must not leave the LB running by accident: `kubectl apply -f deploy/k8s/` recreates the Ingress and sets `replicas: 1`. Decide in M8 whether deploys apply `60-ingress.yaml` or leave the paused state alone.
+- **GKE Ingress is in maintenance mode** (Google recommends the Gateway API). Phase 2 backlog: Gateway + Certificate Manager; only the edge objects change.
+- **TLS policy:** Google's default SSL policy (TLS 1.0+ allowed). A TLS 1.2-minimum SSL policy is in M10's hardening list.
+- **`FORWARDED_ALLOW_IPS` holds the LB IP.** If `avivops-ip` is ever replaced, update `30-deployment.yaml` (the policy test pins it). If Google adds Front End ranges, logs show a GFE address instead of the client; nothing else is affected.
+- **Scanners** found the hostname within minutes of the certificate (CT logs). They get 404s from the app; M10's alerts should ignore 404 noise.
+- Still open from M6: the image tag is set by hand (M8), the allowlist has one account (add your partner's), resource tuning (M10), library warnings on stderr (M10).
