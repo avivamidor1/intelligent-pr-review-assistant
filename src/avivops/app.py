@@ -11,6 +11,9 @@ Uvicorn exits when the lifespan's startup fails. Tests pass their own `Settings`
 
 Startup (M4.3), all fail fast: the service settings, the GitHub App settings (client ID and
 the parsed private key) and `ANTHROPIC_API_KEY` (presence only; the Anthropic SDK reads it).
+In GKE the key arrives as a file instead, named by `ANTHROPIC_API_KEY_FILE` (M6.1): it's read
+at startup and placed in this process's environment (in memory only), where the SDK finds it,
+so the engine is unchanged and the key never appears in the pod spec.
 It then builds what every review shares: one HTTP client for GitHub, one installation-token
 cache, the compiled review graph, the `ReviewRunner` and the `WorkerQueue` (D3). Shutdown
 drains the queue (running reviews get up to `AVIVOPS_DRAIN_TIMEOUT_S`), then closes the
@@ -44,12 +47,14 @@ from avivops.logging import configure_logging, get_logger
 from avivops.queue import DeliveryDedupe, JobQueue, QueueFull, ReviewJob, WorkerQueue
 from avivops.review_job import Engine, ReviewRunner
 from avivops.settings import (
+    FILE_SUFFIX,
     GitHubAppSettings,
     Settings,
     SettingsError,
     load_github_app_settings,
     load_settings,
     log_level_number,
+    secret_from_env,
 )
 from avivops.webhooks import WebhookRejected, classify, delivery_id_for_log, receive
 
@@ -61,9 +66,18 @@ JEV_KEY_VAR = "JEV_API_KEY"
 
 def _real_engine(env: Mapping[str, str]) -> Engine:
     """The compiled review graph, built once and shared by the workers (one review per
-    `invoke`; tested for concurrent use in tests/test_pipeline.py)."""
-    if not env.get(ANTHROPIC_KEY_VAR, "").strip():
-        raise SettingsError(f"missing required environment variable(s): {ANTHROPIC_KEY_VAR}")
+    `invoke`; tested for concurrent use in tests/test_pipeline.py).
+
+    A key read from `ANTHROPIC_API_KEY_FILE` is written to `os.environ` (whatever `env` is),
+    because that's where the Anthropic SDK looks; the file is authoritative."""
+    key = secret_from_env(env, ANTHROPIC_KEY_VAR)
+    if key is None or not key.strip():
+        raise SettingsError(
+            f"missing required environment variable(s): {ANTHROPIC_KEY_VAR} "
+            f"(or {ANTHROPIC_KEY_VAR}{FILE_SUFFIX})"
+        )
+    if env.get(ANTHROPIC_KEY_VAR + FILE_SUFFIX, "").strip():
+        os.environ[ANTHROPIC_KEY_VAR] = key
     if env.get(JEV_KEY_VAR, "").strip():
         log.warning(
             "JEV_API_KEY is set: uncertain PRs will be sent to Jev. The service should run "

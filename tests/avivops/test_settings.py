@@ -16,9 +16,11 @@ from avivops.settings import (
     DEFAULT_QUEUE_SIZE,
     DEFAULT_WORKERS,
     MAX_PRIVATE_KEY_FILE_BYTES,
+    MAX_SECRET_FILE_BYTES,
     SettingsError,
     load_github_app_settings,
     load_settings,
+    secret_from_env,
 )
 
 SECRET = "test-secret-0123456789"
@@ -152,6 +154,129 @@ def test_secret_never_in_repr() -> None:
     assert SECRET not in repr(settings)
     assert SECRET not in str(settings)
     assert SECRET not in settings.model_dump_json()
+
+
+# ---------------------------------------------------------------------------
+# Secrets from files (M6.1)
+# ---------------------------------------------------------------------------
+
+SECRET_VAR = "AVIVOPS_WEBHOOK_SECRET"
+SECRET_FILE_VAR = "AVIVOPS_WEBHOOK_SECRET_FILE"
+
+
+def _file_env(path, **overrides: str) -> dict[str, str]:
+    env = {SECRET_FILE_VAR: str(path), "AVIVOPS_ALLOWED_ACCOUNT_IDS": "101"}
+    env.update(overrides)
+    return env
+
+
+@pytest.mark.parametrize("content", [SECRET, SECRET + "\n", f"  {SECRET}\r\n"])
+def test_webhook_secret_from_a_file_is_stripped(tmp_path, content: str) -> None:
+    path = tmp_path / "webhook-secret"
+    path.write_text(content)
+    assert load_settings(_file_env(path)).webhook_secret.get_secret_value() == SECRET
+
+
+def test_webhook_secret_file_path_expands_home(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / "secret").write_text(SECRET)
+    assert load_settings(_file_env("~/secret")).webhook_secret.get_secret_value() == SECRET
+
+
+def test_value_and_file_together_fail(tmp_path) -> None:
+    path = tmp_path / "webhook-secret"
+    path.write_text(SECRET)
+    with pytest.raises(SettingsError, match=f"only one of {SECRET_VAR} and {SECRET_FILE_VAR}") as info:
+        load_settings(_file_env(path, **{SECRET_VAR: "other-secret-0123456789"}))
+    assert "other-secret" not in str(info.value)
+
+
+def test_blank_value_with_a_file_uses_the_file(tmp_path) -> None:
+    """A blank `AVIVOPS_WEBHOOK_SECRET=` (as in .env.example) doesn't conflict with the file."""
+    path = tmp_path / "webhook-secret"
+    path.write_text(SECRET)
+    settings = load_settings(_file_env(path, **{SECRET_VAR: "  "}))
+    assert settings.webhook_secret.get_secret_value() == SECRET
+
+
+def test_blank_file_variable_falls_back_to_the_value() -> None:
+    settings = load_settings(_env(**{SECRET_FILE_VAR: " "}))
+    assert settings.webhook_secret.get_secret_value() == SECRET
+
+
+def test_neither_value_nor_file_is_missing() -> None:
+    env = _env()
+    del env[SECRET_VAR]
+    with pytest.raises(SettingsError, match=f"missing.*{SECRET_VAR} \\(or {SECRET_FILE_VAR}\\)"):
+        load_settings(env)
+
+
+def test_short_secret_from_a_file_fails_without_echoing_it(tmp_path) -> None:
+    path = tmp_path / "webhook-secret"
+    path.write_text("tooshort-XYZ\n")
+    with pytest.raises(SettingsError, match=SECRET_VAR) as info:
+        load_settings(_file_env(path))
+    assert "tooshort" not in str(info.value)
+
+
+def _directory(tmp_path):
+    return tmp_path
+
+
+def _missing(tmp_path):
+    return tmp_path / "nope"
+
+
+def _empty(tmp_path):
+    (tmp_path / "f").write_text(" \n\n")
+    return tmp_path / "f"
+
+
+def _too_large(tmp_path):
+    (tmp_path / "f").write_text("s3cr3t-x" * (MAX_SECRET_FILE_BYTES // 8 + 1))
+    return tmp_path / "f"
+
+
+def _not_utf8(tmp_path):
+    (tmp_path / "f").write_bytes(b"s3cr3t-x\xff\xfe0123456789")
+    return tmp_path / "f"
+
+
+@pytest.mark.parametrize(
+    ("make", "message"),
+    [
+        (_missing, "no file at the given path"),
+        (_directory, "no file at the given path"),
+        (_empty, "the file is empty"),
+        (_too_large, "too large to be a secret"),
+        (_not_utf8, "isn't UTF-8 text"),
+    ],
+)
+def test_bad_secret_file_names_the_variable_not_the_content(tmp_path, make, message: str) -> None:
+    with pytest.raises(SettingsError, match=f"{SECRET_FILE_VAR}: .*{message}") as info:
+        load_settings(_file_env(make(tmp_path)))
+    assert "s3cr3t" not in str(info.value)
+    assert info.value.__cause__ is None
+
+
+def test_unreadable_secret_file(tmp_path) -> None:
+    path = tmp_path / "webhook-secret"
+    path.write_text(SECRET)
+    path.chmod(0)
+    try:
+        if path.read_bytes() is not None:  # running as root: permissions don't apply
+            pytest.skip("file permissions aren't enforced for this user")
+    except PermissionError:
+        pass
+    try:
+        with pytest.raises(SettingsError, match=f"{SECRET_FILE_VAR}: the file can't be read"):
+            load_settings(_file_env(path))
+    finally:
+        path.chmod(0o600)
+
+
+def test_secret_from_env_unset_is_none() -> None:
+    assert secret_from_env({}, "ANY_SECRET") is None
 
 
 # ---------------------------------------------------------------------------

@@ -9,6 +9,7 @@ from __future__ import annotations
 import copy
 import json
 import logging
+import os
 import threading
 from collections.abc import Iterator
 from pathlib import Path
@@ -300,6 +301,42 @@ def test_startup_fails_fast_without_a_required_setting(full_env, missing: str) -
     full_env[missing] = "  "
     with pytest.raises(SettingsError, match=missing), TestClient(create_app(env=full_env)):
         pass
+
+
+def test_anthropic_key_from_a_file_reaches_the_sdk_environment(full_env, tmp_path, monkeypatch) -> None:
+    """M6.1: in GKE the key is a mounted file; startup puts it where the Anthropic SDK reads it.
+    `setenv` first so monkeypatch restores the process environment afterwards."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "placeholder")
+    key_file = tmp_path / "anthropic-api-key"
+    key_file.write_text("sk-ant-from-file-never-used\n")
+    del full_env["ANTHROPIC_API_KEY"]
+    full_env["ANTHROPIC_API_KEY_FILE"] = str(key_file)
+    with TestClient(create_app(env=full_env)) as client:
+        assert client.get("/healthz").status_code == 200
+    assert os.environ["ANTHROPIC_API_KEY"] == "sk-ant-from-file-never-used"
+
+
+def test_webhook_secret_from_a_file_verifies_signatures(full_env, tmp_path, signed: SignedRequest) -> None:
+    secret_file = tmp_path / "webhook-secret"
+    secret_file.write_text(TEST_SECRET + "\n")  # the trailing newline is stripped
+    del full_env["AVIVOPS_WEBHOOK_SECRET"]
+    full_env["AVIVOPS_WEBHOOK_SECRET_FILE"] = str(secret_file)
+    body, headers = signed({"zen": "m6.1"}, event="ping", delivery_id="m6-1-file-secret")
+    with TestClient(create_app(env=full_env)) as client:
+        assert client.post("/webhooks/github", content=b"{}").status_code == 401
+        assert client.post("/webhooks/github", content=body, headers=headers).status_code != 401
+
+
+def test_anthropic_key_and_file_together_fail(full_env, tmp_path) -> None:
+    key_file = tmp_path / "anthropic-api-key"
+    key_file.write_text("sk-ant-from-file-never-used")
+    full_env["ANTHROPIC_API_KEY_FILE"] = str(key_file)
+    with (
+        pytest.raises(SettingsError, match="only one of ANTHROPIC_API_KEY and ANTHROPIC_API_KEY_FILE") as info,
+        TestClient(create_app(env=full_env)),
+    ):
+        pass
+    assert "sk-ant" not in str(info.value)
 
 
 def test_startup_fails_on_a_wrong_key_file(full_env, tmp_path) -> None:
