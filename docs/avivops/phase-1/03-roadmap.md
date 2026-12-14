@@ -35,7 +35,7 @@ flowchart LR
 | M5 | Containerisation | ✅ ([09-m5-plan.md](09-m5-plan.md)) | Docker (installed) |
 | M6 | GCP foundation & first GKE deploy | ✅ ([10-m6-plan.md](10-m6-plan.md)) | gcloud, APIs, cluster, Artifact Registry, Secret Manager |
 | M7 | Domain, Ingress & HTTPS | ✅ ([11-m7-plan.md](11-m7-plan.md)) | DNS record in Cloud DNS, static IP |
-| M8 | CI/CD with GitHub Actions | 🟨 ([12-m8-plan.md](12-m8-plan.md); post-merge checks pending) | Workload Identity Federation |
+| M8 | CI/CD with GitHub Actions | ✅ ([12-m8-plan.md](12-m8-plan.md); live-path deploy test deferred) | Workload Identity Federation |
 | M9 | E2E tests | ⬜ | Test-repo token as Actions secret |
 | M10 | Operational readiness & Phase 2 backlog | ⬜ | Budget alert, alerting channel |
 
@@ -196,7 +196,7 @@ M1 and M2 are independent and can be done in either order. M5 (Dockerfile) techn
   - ✅ **M8.5** *(done 2026-12-15)* `deploy/deploy.sh`: **keeps the paused or live state**. It never creates or deletes the Ingress, applies the Deployment with the new image in one rollout (`kubectl set image --local`), and if it was paused, verifies the rollout then scales back to 0 (also on failure); if live, checks HTTPS. `deploy.yml`: on push to `main` (paths filter) and on demand, `ci.yml` → WIF auth → build → smoke test → push `:<sha12>` → GKE credentials → `deploy.sh`; `concurrency: deploy-production`. *Deviation from the original task text:* `kubectl apply -f deploy/k8s` + `kubectl set image` would restart twice and first run the stale bootstrap tag.
   - ✅ **M8.6** *(done 2026-12-14)* Pre-merge checks: a real paused-path `deploy.sh` run from the laptop (~2½ min cold start, back to 0); the CI gate on a throwaway PR (red at Ruff, then red at the tests; `image` green).
   - ✅ **M8.7** *(done 2026-12-15)* Docs, limitations carried forward, PR.
-  - ⬜ **M8.8** *(after the merge)* The merge's own deploy run, the `main` ruleset requiring `lint-test` and `image` (G9), one live deploy; results in a docs-only PR.
+  - ✅ **M8.8** *(done 2026-12-15)* The merge's deploy run (`6c73808`) passed end to end: WIF as `github-deployer`, push `:6c7380859dd3`, paused before → paused after, no LB. Dependabot ran. `main` ruleset (G9): `lint-test` + `image` required, no force push or deletion, no bypass. **Deferred:** one live-path deploy, to the certificate-renewal window or a demo (from about 2026-12-29).
 - **Deliverables:** green pipeline; deploy by merge.
 - **Dependencies:** M7 (needs the target environment), M8.1 can start right after M2.
 - **External actions:** WIF setup, repo variables (project, region, cluster, AR repo), branch protection.

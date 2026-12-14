@@ -1,6 +1,6 @@
 # 12 — M8 plan (Step B): CI/CD with GitHub Actions
 
-> Written 2026-12-14 · **Status: M8.0–M8.7 done 2026-12-15; M8.8 (post-merge checks) pending.** Approved 2026-12-14, decisions 1–14 as proposed. Deviations are recorded under "Implementation notes": ruff `line-length`/`src` (M8.1), the `python-base` stage instead of the build argument (M8.3), the cleanup policy without a dry run (M8.4), the empty `set image --local` output (M8.5).
+> Written 2026-12-14 · **Status: done 2026-12-15** (M8.0–M8.8). The live-path deploy test is deferred to the certificate-renewal window or a demo (from about 2026-12-29; see M8.8). Approved 2026-12-14, decisions 1–14 as proposed. Deviations are recorded under "Implementation notes": ruff `line-length`/`src` (M8.1), the `python-base` stage instead of the build argument (M8.3), the cleanup policy without a dry run (M8.4), the empty `set image --local` output (M8.5).
 > Branch: `avivops/m8-cicd` (from `main` at `6a721cc`).
 
 ## Goal
@@ -179,3 +179,19 @@ Carried into M8.8 and later:
 - **Dependabot:** a uv image bump needs the same version in `ci.yml` (a test fails until then); the Python base stays on 3.12 by design; Python dependencies aren't covered.
 - **Still open from M7:** certificate renewal needs the load balancer up for a while from about **2026-12-29** (expiry 2027-01-28). M8.8's live deploy could be scheduled in that window. The allowlist has one account; resource tuning and library warnings (M10).
 - **Not adopted:** `ruff format` (50 files would change), `actionlint` locally (GitHub accepted the workflows in M8.6).
+
+### M8.8: after the merge (2026-12-15)
+**The merge's own deploy run.** PR [#20](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/20), squash-merged as `6c73808`, started `deploy.yml` run [49417340447](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/49417340447) (`push`, the paths filter matched): **success**. `ci / image` and `ci / lint-test` green in ~25–30 s, then the `deploy` job in 1 min 26 s:
+- **Workload Identity Federation worked on the first try:** the provider's condition (repository ID, `main`, `deploy.yml`, `production`) admitted the job, which impersonated `github-deployer`. No key exists anywhere.
+- `docker login` with the access token, the amd64 build (13 s), the smoke test of that exact image (all checks ok), push of **`avivops:6c7380859dd3`** (`sha256:4d862c55…f455`), `get-gke-credentials`.
+- `deploy.sh`: `replicas=0 ingress=none (paused)`; seven objects `unchanged`, the Deployment `configured`; "Ingress absent: not applied"; rollout `successfully rolled out`; image check passed; "state after: paused"; back to 0. The deploy step took 54 s; the laptop run 17 minutes earlier had probably left an Autopilot node warm (it took ~2½ min from cold in M8.6).
+- **Checked afterwards (read-only):** `0/0`, no pods, no Ingress, `gcloud compute forwarding-rules list` empty; the template names `…/avivops:6c7380859dd3`. Artifact Registry holds `6c7380859dd3` and `ef5a8ee13eb3` plus two untagged digests from the same pushes (platform or attestation manifests; the cleanup policy covers them).
+- So the roadmap's acceptance criterion is met: a merge to `main` produced a new commit-SHA image in the cluster, the CI gate ran before it, and no GCP key is stored in GitHub.
+
+**Dependabot** ran both update jobs (`docker`, `github-actions`) right after the merge: success. So it read `.github/dependabot.yml`. No update PRs yet.
+
+**The `main` ruleset (G9),** created by you with `gh api` (ruleset `29530243`), read back: name `main`, `active`, target the default branch, **no bypass actors**. Rules: `deletion`, `non_fast_forward`, `required_status_checks` = `lint-test` + `image` (not strict: branches don't have to be up to date). GitHub's effective rules for `main` list the same three. No PR or review rule (decision 13). With no bypass, a commit reaches `main` only with both checks green, so direct pushes are effectively blocked as well. Every change goes through a PR, which `ci.yml` checks (docs-only PRs included). The checks aren't pinned to the GitHub Actions app (`integration_id`): another app posting a status with the same name could satisfy them. That's acceptable for a single-owner repository; M10 hardening can pin it.
+
+**Deferred: the live-path deploy** (resume → `workflow_dispatch` of `deploy.yml` → HTTPS checks by `deploy.sh` → pause; ~20 min of LB and pod, ≈ $0.02). Your choice, 2026-12-15: combine it with a live demo or the certificate-renewal window (renewal from about **2026-12-29**, expiry 2027-01-28). The live branch of `deploy.sh` is covered by the offline tests (HTTPS 200 and webhook 401 checks, failure paths) but hasn't run against the real load balancer. To run it: resume (`kubectl apply -f deploy/k8s/60-ingress.yaml`, `kubectl -n avivops scale deploy/avivops --replicas=1`, wait for HTTPS 200), then *Actions → deploy → Run workflow* on `main`, then check the run's "public endpoint: /healthz 200, unsigned webhook 401" line and that the Ingress and 1 replica remain, then pause. Record the result in this file or in M9's plan.
+
+**Cost of M8:** a few minutes of pod time across M8.6 and M8.8 (< $0.01), Artifact Registry storage for two ~75 MB images (inside the free 0.5 GiB), no LB time, no Anthropic calls. GitHub Actions is free (public repository).
