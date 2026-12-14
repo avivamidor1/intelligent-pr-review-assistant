@@ -32,7 +32,7 @@ flowchart LR
 | M2 | Service skeleton & webhook receiver | ✅ ([06-m2-plan.md](06-m2-plan.md)) | — |
 | M3 | GitHub App & GitHub client | ✅ ([07-m3-plan.md](07-m3-plan.md)) | GitHub App, test repo |
 | M4 | Review pipeline + local end-to-end | ✅ ([08-m4-plan.md](08-m4-plan.md)) | smee.io channel, Anthropic key |
-| M5 | Containerisation | ⬜ | Docker (installed) |
+| M5 | Containerisation | ✅ ([09-m5-plan.md](09-m5-plan.md)) | Docker (installed) |
 | M6 | GCP foundation & first GKE deploy | ⬜ | gcloud, APIs, cluster, Artifact Registry, Secret Manager |
 | M7 | Domain, Ingress & HTTPS | ⬜ | DNS record at your DNS provider |
 | M8 | CI/CD with GitHub Actions | ⬜ | Workload Identity Federation |
@@ -131,9 +131,12 @@ M1 and M2 are independent and can be done in either order. M5 (Dockerfile) techn
 - **Objective:** a small, secure, reproducible image that runs the service.
 - **Why:** GKE runs containers; also gives you identical local and cloud runtime.
 - **Tasks:**
-  - **M5.1** Multi-stage `Dockerfile` with uv (`uv sync --frozen --no-dev` in a builder, slim Python 3.12 runtime), non-root user, `uvicorn` entrypoint, `PORT` env.
-  - **M5.2** `.dockerignore` (excludes `.env`, `langfuse/`, `.venv`, caches, `.git`, docs).
-  - **M5.3** Run the container locally with `--env-file .env` and `--read-only`; repeat the M4 smoke test through smee.
+  - *As built (numbering follows [09-m5-plan.md](09-m5-plan.md), which split the original three tasks into five):*
+  - ✅ **M5.1** *(done 2026-12-14)* `python -m avivops` (`src/avivops/__main__.py`): reads `PORT` (default 8080, 1–65535), binds `0.0.0.0`, runs `avivops.app:app` with Uvicorn; exec form, so SIGTERM reaches Uvicorn and the lifespan drains.
+  - ✅ **M5.2** *(done 2026-12-14)* `.dockerignore` as an **allowlist** (`pyproject.toml`, `uv.lock`, `README.md`, `src/` only), with `.env*`, `*.pem`, `*.key`, `langfuse/`, `.venv`, `.git` and bytecode excluded explicitly; a test checks it.
+  - ✅ **M5.3** *(done 2026-12-14)* Two-stage `Dockerfile`: `python:3.12-slim-trixie` + uv 0.13.6, `uv sync --frozen --no-dev --no-editable` (dependency layer cached separately); runtime holds only `/app/.venv` (root-owned), `USER 10001:10001`, `PORT=8080`, `CMD ["python", "-m", "avivops"]`. Base images pinned by tag (digests in M8).
+  - ✅ **M5.4** *(done 2026-12-14)* Offline checks with a throwaway key: non-root, `--read-only` with no tmpfs, `--cap-drop ALL`, `no-new-privileges`; `/healthz` 200, unsigned webhook 401, SIGTERM drain, fail-fast exit 3; secrets audit of history, config and filesystem clean; 375 MB (arm64) / 353 MB (amd64); amd64 build verified.
+  - ✅ **M5.5** *(done 2026-12-14)* The M4 smoke test against the container through smee (sandbox PR #3): opened → review, push → same comment updated, reopen → `already_reviewed`, stop → `dropped: 0`. Configuration passed by name (not `--env-file`, which would pass `JEV_API_KEY`); the key mounted read-only.
 - **Deliverables:** image builds; container passes the local E2E.
 - **Dependencies:** M4.
 - **External actions:** none.

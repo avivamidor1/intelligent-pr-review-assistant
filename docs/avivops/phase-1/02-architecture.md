@@ -239,6 +239,7 @@ src/agent_workflow/              # unchanged engine (+ optional project_context 
   default_project_context.md     # NEW: generic default context (no core paths)
 src/avivops/                     # NEW: the service
   __init__.py
+  __main__.py                    # container entrypoint: `python -m avivops`, reads PORT (M5.1)
   app.py                         # FastAPI app factory, routes, lifespan (start/stop worker)
   settings.py                    # env-based settings (pydantic), validated at startup
   logging.py                     # JSON log formatter, correlation IDs

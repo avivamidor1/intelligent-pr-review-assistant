@@ -131,7 +131,7 @@ Docs: GitHub Actions variables — https://docs.github.com/en/actions/learn-gith
 | Service | Status | Why / why not |
 |---|---|---|
 | **Anthropic** | **Mandatory** | The engine's LLM |
-| **smee.io** | Mandatory for local dev (free) | Webhook forwarding to localhost; needs Node.js. Run the service with `uv run --env-file .env uvicorn avivops.app:app --port 8000` (without `JEV_API_KEY`, D13), then `npx smee-client --url <smee URL> --target http://127.0.0.1:8000/webhooks/github`. Never used in production |
+| **smee.io** | Mandatory for local dev (free) | Webhook forwarding to localhost; needs Node.js. Run the service with `uv run --env-file .env uvicorn avivops.app:app --port 8000` (without `JEV_API_KEY`, D13), then `npx smee-client --url <smee URL> --target http://127.0.0.1:8000/webhooks/github`. To test the container instead (M5.5), run `avivops:dev` on `127.0.0.1:8080` with the command in [09-m5-plan.md](09-m5-plan.md#live-container-e2e-m55--2026-12-14) (settings passed by name, key mounted read-only; never `--env-file .env`) and point smee at port 8080. Never used in production |
 | **Jev (TypeSafe)** | Optional, **off** in Phase 1 | Second data processor; saves only cents (D13) |
 | **Langfuse** | Optional, dev only | Holds full diffs; production use needs a data decision |
 | Cloud DNS | Optional | Only if you want DNS hosted in GCP |
