@@ -99,3 +99,16 @@ Static IP, Ingress, managed certificate, DNS, and moving the GitHub webhook to t
 - **The add-on's GA status** isn't stated in the docs. If `--enable-secret-manager` is refused on the cluster version, the fallback is D9's documented simplification (a Kubernetes Secret from local files, marked temporary), and only with your approval.
 
 ---
+
+## Implementation notes
+
+### M6.1 and M6.2 (2026-12-14)
+- **M6.1** (`157283e`): `AVIVOPS_WEBHOOK_SECRET_FILE` and `ANTHROPIC_API_KEY_FILE` (`settings.secret_from_env`), as planned. A blank `X=` doesn't conflict with `X_FILE`.
+- **M6.2** (`8adeb2d`): `avivops.logging.uvicorn_log_config()`, handed to Uvicorn by `python -m avivops`. A local run with both secrets as files showed every line as JSON on stdout, stderr empty, `/healthz` lines dropped. After SIGTERM and a clean drain, the process ends with signal code `-15`: Uvicorn re-raises the signal it handled. To be confirmed as a normal stop in GKE (M6.8).
+
+### M6.3: GCP foundation (2026-12-14, you)
+- gcloud 595.0.0 (Homebrew cask `gcloud-cli`); account and project `aviv-517610` were already set. **Project number `936912439652`** (for the IAM principal, M6.7).
+- `gke-gcloud-auth-plugin` was installed but not on `PATH`. Fixed by sourcing the cask's `path.zsh.inc` in `~/.zshrc`. `gke-gcloud-auth-plugin --version` → `Kubernetes v37.0.0-44-gb712ef473`.
+- `compute/region` = `us-central1`.
+- APIs enabled: `container`, `artifactregistry`, `secretmanager`, `compute`, `iam`, `iamcredentials` (already), `sts` (enabled now).
+- Billing linked. An existing budget alert was updated to **₪70/month**. ₪39 of it was already spent this month on the `avivops.com` domain registration (a one-time cost).
