@@ -2,4 +2,5 @@
 
 
 def test_ci_gate_fails_on_purpose() -> None:
-    assert False, "M8.6 gate check: this test fails on purpose"
+    expected, actual = "green", "red"
+    assert actual == expected, "M8.6 gate check: this test fails on purpose"
