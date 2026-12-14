@@ -6,14 +6,25 @@ never repeats its value, since that value may be the secret.
 
 Deny by default: `AVIVOPS_ALLOWED_ACCOUNT_IDS` must be set, so a deploy that forgets it fails
 visibly, but it may be empty, and an empty list lets no account through (architecture D2).
+
+The GitHub App's own settings (M3.2, docs/avivops/phase-1/07-m3-plan.md) are a separate
+`GitHubAppSettings`, loaded only where GitHub is called: the client ID (the JWT issuer, as
+GitHub recommends) and the path of the App's private key. The key file is read and parsed at
+load time, so a wrong file stops the process at startup, not at the first review.
 """
 
 from __future__ import annotations
 
 import logging
 import os
+import re
 from collections.abc import Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
 
+from cryptography.exceptions import UnsupportedAlgorithm
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
+from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -111,3 +122,75 @@ def load_settings(env: Mapping[str, str] | None = None) -> Settings:
 
 def log_level_number(settings: Settings) -> int:
     return logging.getLevelNamesMapping()[settings.log_level]
+
+
+# ---------------------------------------------------------------------------
+# GitHub App settings (M3.2)
+# ---------------------------------------------------------------------------
+
+# Client IDs look like `Iv23li…` (older Apps: `Iv1.…`). Not secret; checked for shape only.
+_CLIENT_ID = re.compile(r"[A-Za-z0-9._-]{1,100}")
+# A PEM RSA key is ~1.7 KB (2048 bits) to ~3.3 KB (4096). A larger file is the wrong file.
+MAX_PRIVATE_KEY_FILE_BYTES = 64 * 1024
+MIN_RSA_KEY_BITS = 2048
+
+
+class PrivateKey:
+    """The App's loaded RSA private key. Its `repr` and `str` never show the key."""
+
+    __slots__ = ("_key",)
+
+    def __init__(self, key: RSAPrivateKey) -> None:
+        self._key = key
+
+    def get(self) -> RSAPrivateKey:
+        return self._key
+
+    def __repr__(self) -> str:
+        return "PrivateKey(<redacted>)"
+
+    __str__ = __repr__
+
+
+@dataclass(frozen=True)
+class GitHubAppSettings:
+    client_id: str
+    private_key: PrivateKey = field(repr=False)
+
+
+def load_github_app_settings(env: Mapping[str, str] | None = None) -> GitHubAppSettings:
+    """Read the App's client ID and private key. Errors name the variable, never the value."""
+    env = os.environ if env is None else env
+    id_var, key_var = _env_name("github_app_client_id"), _env_name("github_app_private_key_path")
+
+    missing = [name for name in (id_var, key_var) if not env.get(name, "").strip()]
+    if missing:
+        raise SettingsError(f"missing required environment variable(s): {', '.join(missing)}")
+
+    client_id = env[id_var].strip()
+    if not _CLIENT_ID.fullmatch(client_id):
+        raise SettingsError(f"{id_var} doesn't look like a GitHub App client ID")
+
+    return GitHubAppSettings(client_id=client_id, private_key=_load_private_key(env[key_var], key_var))
+
+
+def _load_private_key(raw_path: str, var: str) -> PrivateKey:
+    path = Path(raw_path.strip()).expanduser()
+    try:
+        if not path.is_file():
+            raise SettingsError(f"{var}: no file at the given path")
+        if path.stat().st_size > MAX_PRIVATE_KEY_FILE_BYTES:
+            raise SettingsError(f"{var}: the file is too large to be a private key")
+        data = path.read_bytes()
+    except OSError:
+        raise SettingsError(f"{var}: the file can't be read") from None
+    try:
+        key = load_pem_private_key(data, password=None)
+    except (ValueError, TypeError, UnsupportedAlgorithm):  # TypeError: an encrypted key
+        # `from None`: the parser's message could quote part of the file.
+        raise SettingsError(f"{var}: the file isn't an unencrypted PEM private key") from None
+    if not isinstance(key, RSAPrivateKey):
+        raise SettingsError(f"{var}: the key isn't an RSA key (GitHub App keys are RSA)")
+    if key.key_size < MIN_RSA_KEY_BITS:
+        raise SettingsError(f"{var}: the RSA key is shorter than {MIN_RSA_KEY_BITS} bits")
+    return PrivateKey(key)

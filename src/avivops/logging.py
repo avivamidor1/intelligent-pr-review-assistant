@@ -34,6 +34,10 @@ LOG_FIELDS = (
     "allowed_accounts",
     "allowed",
     "fields",
+    # M3: GitHub calls (metadata only; never a token, JWT or key)
+    "repo_id",
+    "github_request_id",
+    "expires_at",
 )
 
 _HANDLER_MARK = "_avivops_json_handler"
