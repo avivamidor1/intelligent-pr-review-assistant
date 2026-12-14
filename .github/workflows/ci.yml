@@ -1,0 +1,57 @@
+# CI (M8.2, docs/avivops/phase-1/12-m8-plan.md decisions 2, 6, 11): lint, offline tests and
+# the container smoke test. No secrets, no cloud access, no paid API calls.
+# Runs on pull requests, on demand, and inside deploy.yml (workflow_call), so the same checks
+# gate every deploy. There's no `push` trigger: main is tested by deploy.yml's run.
+name: ci
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  workflow_call:
+
+# Every job asks for what it needs; nothing by default.
+permissions: {}
+
+# A newer push to the same PR cancels its older run. Inside deploy.yml (workflow_call) the
+# group names deploy.yml's workflow, and deploy.yml has its own concurrency rule.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint-test:
+    name: lint-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.6" # same uv as the Dockerfile
+          enable-cache: true
+      - name: Install (locked, with the dev group)
+        run: uv sync --frozen
+      - name: Ruff
+        run: uv run ruff check .
+      - name: Tests (offline)
+        run: uv run pytest -q
+
+  image:
+    name: image
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build (linux/amd64, as on GKE Autopilot)
+        run: docker build --platform linux/amd64 -t avivops:ci .
+      - name: Smoke test
+        run: deploy/smoke-test.sh avivops:ci
