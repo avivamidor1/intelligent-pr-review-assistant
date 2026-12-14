@@ -139,3 +139,35 @@ Static IP, Ingress, managed certificate, DNS, and moving the GitHub webhook to t
 - Secrets `github-webhook-secret` (from `~/.avivops/webhook_secret`, trailing newline removed with `tr -d '\n'`), `github-app-private-key` (from `~/.avivops/github-app.pem`) and `anthropic-api-key`. The last one holds a **new production key `avivops-prod`**, entered through hidden `read -rs` and piped with the `printf` builtin. All three are labelled `app=avivops` and use automatic replication.
 - Before creation, a hash-only comparison showed the webhook-secret file matches the local `.env` value, i.e. the secret configured in the GitHub App. No value was printed.
 - Checked (read-only, no values): exactly 3 secrets in the project, each with **one enabled version**. Each secret's IAM policy has exactly **one** binding, `roles/secretmanager.secretAccessor` for `principal://iam.googleapis.com/projects/936912439652/locations/global/workloadIdentityPools/aviv-517610.svc.id.goog/subject/ns/avivops/sa/avivops`, with no condition. The grant is per secret, not project-wide.
+
+### M6.8: deploy and verification (2026-12-14)
+You applied `kubectl apply -f deploy/k8s/`; the rollout completed. My checks were read-only; no secret value was printed.
+
+| Check | Result |
+|---|---|
+| Rollout | Deployment `1/1`, pod `Running`, **0 restarts**, QoS Burstable. Node `ek-standard-8`, `amd64` (Autopilot added it on demand) |
+| Startup events | Expected and harmless: `FailedScheduling` (no node yet) → scale-up; one `FailedMount` (the Secret Manager CSI driver was still registering on the new node) → retried and mounted; image pulled in 15 s; one startup-probe failure before the port was bound. Process start to "Application startup complete": 0.16 s |
+| User | `uid=10001 gid=10001` |
+| Filesystem | `/`, `/tmp` and the secret mount are read-only (writes fail with "Read-only file system") |
+| Service-account token | Not mounted (`automountServiceAccountToken: false`), and the Secret Manager mount works without it: **decision 8 holds** |
+| Secret files | `/run/secrets/avivops/{webhook-secret, github-app.pem, anthropic-api-key}`, readable by UID 10001; 64, 1679 and 106 bytes (the webhook secret's newline was stripped; the key matches the local file's size). **Finding:** the add-on writes them `0644 root:root` and ignores `fsGroup`. That's acceptable with a single non-root process per container; recorded as a limitation |
+| Environment (names only) | The six `AVIVOPS_*`/`ANTHROPIC_API_KEY_FILE` settings, base-image variables and Kubernetes' standard `KUBERNETES_*` API address (`enableServiceLinks: false` doesn't remove those). **No** `ANTHROPIC_API_KEY`, `AVIVOPS_WEBHOOK_SECRET`, `JEV_*` or `LANGFUSE_*`; `ANTHROPIC_API_KEY` is absent from PID 1's initial environment too |
+| Kubernetes Secrets | None in the namespace |
+| `port-forward svc/avivops` | `GET /healthz` → 200 `{"status":"ok"}`; unsigned `POST /webhooks/github` → 401 `missing_signature`; `GET /docs` → 404 |
+| Logs (`kubectl logs`) | JSON lines only: Uvicorn startup, `worker queue started` (2 workers), `service starting` (1 allowed account), the 401 and its access line |
+| Cloud Logging | All 9 entries are `jsonPayload` on `stdout` with the right `severity` (INFO; WARNING for the rejected webhook). No `textPayload`, no stderr, **no `/healthz` probe lines** |
+| Resources (idle) | `kubectl top`: 3m CPU, 127 MiB of the 1 GiB request. Review-time usage is measured in M6.8b; tuning in M10 |
+| Local kubectl | Still 1.34 (`/usr/local/bin`) against a 1.36 server; everything above worked, with only the skew warning |
+
+**Restart test** (`kubectl -n avivops rollout restart deploy/avivops`, run by me with your OK, 14:09:13 UTC):
+- `Recreate` worked as intended: the old pod `…-26k6d` was stopped before the new pod `…-6b9b8f9d58-n6ld2` was created (same node; image already present, no pull). `rollout status` reported success after **~14 s**.
+- Old pod, from Cloud Logging, all JSON: `Shutting down` (14:09:15.900) → `service stopping` → `worker queue stopped` **`dropped: 0`** → `Application shutdown complete` → `Finished server process` (14:09:16.003). The drain took ~0.1 s (idle), far inside the 120 s grace period, so no SIGKILL was needed. The container's exit code isn't visible once the pod is deleted; the M6.2 note about Uvicorn re-raising SIGTERM (`-15`) remains unobserved in GKE and is harmless either way.
+- New pod: container started 14:09:21, Uvicorn's first line 14:09:26.7 (~5 s of imports), startup complete 0.14 s later. One startup probe was refused inside that window, as expected. `1/1 Ready`, 0 restarts, `/healthz` 200 through `port-forward`.
+
+**M6.8b live review** (approved; run 15:12 UTC through `kubectl port-forward` + `smee-client`, no local AvivOps running):
+- Test PR [avivamidor1/avivops-sandbox#4](https://github.com/avivamidor1/avivops-sandbox/pull/4) (one 4-line docs file, branch `m6-gke-e2e`) was opened at 15:12:11. The pod logged `webhook queued` (`202`) at 15:12:15 and `installation token created` 0.4 s later. That proves the GitHub App key from Secret Manager works. It then logged `review job finished` with outcome **`full`**, `risk_level: low` and `duration_ms: 7218`, which proves the production Anthropic key works.
+- The comment was posted by `avivops-review-bot` at 15:12:22: Risk 🟢 Low, complexity 1/10, confidence 0.95, 1,960 characters, with the `avivops:review v1 sha=…` marker.
+- Logs: the same 4 lines appear in Cloud Logging as JSON with severity INFO. A scan of the pod's last 10 min of logs for token prefixes (`ghs_`, `sk-ant`), private-key headers and the PR's file name or text found **0** matches.
+- Resources: right after the review, `kubectl top` showed 3m CPU and 116Mi, far below the 1Gi request. 0 restarts.
+- Small finding: the access line shows GitHub's IP (`140.82.115.80`) rather than `127.0.0.1`. smee-client forwards `X-Forwarded-For`, and Uvicorn trusts proxy headers from localhost (the port-forward source). This is harmless here. Revisit with M7's load balancer.
+- The PR was closed unmerged and its branch deleted. Estimated cost of the review: about $0.01.
