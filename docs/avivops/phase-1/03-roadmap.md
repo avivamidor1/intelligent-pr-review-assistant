@@ -69,7 +69,7 @@ M1 and M2 are independent and can be done in either order. M5 (Dockerfile) techn
   - ✅ **M1.1** *(done 2026-12-13)* Optional `project_context: str` in `GraphInput`/`ReviewState`; `parse_pr`, the architecture prompt and the risk agent read it from state; the CLI passes nothing, so the bundled file applies as before. PLAN.md §4/§6/§16 updated.
   - ✅ **M1.2** *(done 2026-12-14)* `default_project_context.md`: generic conventions, **no** core paths.
   - ✅ **M1.3** *(done 2026-12-14)* `avivops/context.py`: the D6 Option B context builder (`files_to_fetch`, `build_context` → markdown + provenance), offline tests.
-  - **M1.4** `avivops/adapter.py`: GitHub PR JSON + list of file objects → `PRInput` dict (`filename→path`, `additions/deletions`, `patch→diff`, status mapping incl. `copied/changed`), with tests on recorded real API responses (added, removed, renamed, binary, too-large-no-patch).
+  - ✅ **M1.4** *(done 2026-12-14)* `avivops/adapter.py`: GitHub PR JSON + list of file objects → `PRInput` dict (`filename→path`, `additions/deletions`, `patch→diff`, status mapping incl. `copied/changed`), with tests on recorded real API responses (added, removed, renamed, binary, too-large-no-patch).
   - **M1.5** `avivops/render.py`: `ReviewOutput` + degraded/fallback/head SHA → Markdown with hidden marker; mention neutralising; length cap; tests incl. snapshot of the sample review.
 - **Deliverables:** engine accepts context; context builder, adapter + renderer with tests. (Numbering follows [05-m1-plan.md](05-m1-plan.md).)
 - **Dependencies:** M0.

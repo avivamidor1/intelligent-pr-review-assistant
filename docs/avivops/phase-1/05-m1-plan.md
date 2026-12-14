@@ -1,6 +1,6 @@
 # 05 — M1 plan (Step B): engine seam & pure adapters
 
-> Written 2026-12-13 · **Status: approved; D6 = Option B, M1.6 skipped (fully offline). M1.1 ✅ 2026-12-13; M1.2 ✅ M1.3 ✅ 2026-12-14; M1.4–M1.5 pending.**
+> Written 2026-12-13 · **Status: approved; D6 = Option B, M1.6 skipped (fully offline). M1.1 ✅ 2026-12-13; M1.2 ✅ M1.3 ✅ M1.4 ✅ 2026-12-14; M1.5 pending.**
 > Part 1 answers your question about repository context and review quality, which decides D6. Part 2 is the M1 plan.
 
 ---
@@ -132,3 +132,15 @@ What was built differs from Part 1 §1.4 in these details, each a deliberate cho
 - **`files_to_fetch(tree)`** returns the files to request, in priority order, so the service (M3/M4) spends no requests on 404s. When `.avivops/context.md` exists, it asks for that file and the manifest only.
 - **Budgets** (`avivops/context.py`): total 24,000; `.avivops/context.md` 12,000; other files 6,000; tree 2,000 (cut by whole entries); a source with < 400 characters of room is left out and named in the provenance line. These are initial values, not measurements.
 - **Packaging:** `pyproject.toml` declares `module-name = ["agent_workflow", "avivops"]` (uv build backend), so the future Docker image's wheel contains both packages and the bundled `.md` files (checked with `uv build`).
+
+## Implementation notes (M1.4 — 2026-12-14)
+
+- **`adapt_pull_request(pull, files) -> AdaptedPR(raw_pr, notes)`** in `avivops/adapter.py`. GitHub's responses are validated with small Pydantic models (only the fields read; the rest is ignored), so unexpected data fails with a clear `AdapterError` that names the field and the file's index. A PR with no files is an `AdapterError` too, since the engine needs at least one file.
+- **Patches pass through unchanged.** GitHub's `patch` already starts at `@@`, the engine's format, and quoted evidence must match it.
+- **Statuses are mapped explicitly:** `removed→deleted`, `copied→added`, `changed`/`unchanged→modified`. An unknown future status is passed on, and the engine maps it to `modified` with a warning.
+- **Binary files:** GitHub omits a binary file's patch without saying it's binary. For a patchless 0/0 file with a known media/font/document extension, the adapter adds git's `Binary files … differ` line, which the engine filters as mechanical. Executables, libraries and archives are deliberately **not** on the list: an added one gets a full review.
+- **A file list cut short** (GitHub lists at most 3,000 files) is reported in `notes`, for the comment.
+- **Fixtures:** 5 real public PRs (`tests/avivops/fixtures/github/`), captured with `gh api`: a rename with changes, a pure rename without a patch, an added and a removed module, an added PNG, and a `uv.lock` whose patch GitHub left out.
+- **Not mapped:** `previous_filename` of a renamed file (the engine's input has no field for it). The reviewer sees the new path only. It's used only in the binary marker.
+- **Open point (engine, not adapter):** a *modified* file with no patch and 0/0 lines is "binary or empty" and therefore mechanical under PLAN §3.1, so a modified native library (e.g. `.so`) would be skipped, though still listed. A test documents the current behaviour. Changing the rule is an engine decision for later.
+

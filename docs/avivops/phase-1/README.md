@@ -65,5 +65,5 @@ Only the first two block anything; the rest have a default.
 
 ## Current status (2026-12-13)
 - ✅ **M0 done:** baseline restored (158 tests pass), `.DS_Store` ignored, PLAN.md §16 addendum, `ruff` in the dev group.
-- 🟨 **M1 in progress:** [05-m1-plan.md](05-m1-plan.md). ✅ M1.1 project context is a per-review input; ✅ M1.2 generic default context; ✅ M1.3 context builder. Next: M1.4 GitHub PR adapter, M1.5 comment renderer. M1.6 skipped.
+- 🟨 **M1 in progress:** [05-m1-plan.md](05-m1-plan.md). ✅ M1.1 project context is a per-review input; ✅ M1.2 generic default context; ✅ M1.3 context builder; ✅ M1.4 GitHub PR adapter. Next: M1.5 comment renderer. M1.6 skipped.
 - In parallel, at your own pace: external checklist items G1–G7 and G11 (test repo, GitHub App, allowlist IDs), and D2 (confirm who hosts DNS for `avivops.com`).
