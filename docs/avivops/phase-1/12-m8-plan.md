@@ -1,6 +1,6 @@
 # 12 — M8 plan (Step B): CI/CD with GitHub Actions
 
-> Written 2026-12-14 · **Status: approved 2026-12-14** (decisions 1–14 as proposed).
+> Written 2026-12-14 · **Status: M8.0–M8.7 done 2026-12-15; M8.8 (post-merge checks) pending.** Approved 2026-12-14, decisions 1–14 as proposed. Deviations are recorded under "Implementation notes": ruff `line-length`/`src` (M8.1), the `python-base` stage instead of the build argument (M8.3), the cleanup policy without a dry run (M8.4), the empty `set image --local` output (M8.5).
 > Branch: `avivops/m8-cicd` (from `main` at `6a721cc`).
 
 ## Goal
@@ -162,3 +162,20 @@ Spend before starting: **₪40.02 of ₪70** this month (read by you in *Billing
 - `image` on GitHub's amd64 runner: build + smoke test green both times (UID 10001, `/healthz` 200, 401, read-only, SIGTERM exit 0, no secrets in logs), ~23 s. `lint-test` ~12 s (Ruff fail) / ~29 s (tests).
 - Both pinned actions resolved; the workflow syntax was accepted (this is the check `actionlint` would have done in M8.2).
 - PR closed unmerged with a comment; branch deleted on GitHub and locally.
+
+### M8.7: docs and limitations carried forward (2026-12-15)
+Docs updated: the phase README (status, this file listed), roadmap M8 (as built, M8.8 pending, the testing-strategy rows), architecture D10 (as built), §5 (the M8 files) and §7 (CI → GCP), checklist C9 and A3 done, A1 replaced and G9 moved to M8.8, `deploy/k8s/README.md` (deploy by merge, `deploy.sh` by hand, **the new resume command**, rebuild and workload removal through `deploy.sh`, rollback pointer, the CI identity). No new dependencies. 741 offline tests pass; `ruff check .` clean.
+
+Carried into M8.8 and later:
+- **Not yet run, only possible after the merge (M8.8):** WIF authentication from Actions, `docker login` with the access token, the push, `get-gke-credentials` and `deploy.yml` end to end; whether Dependabot reads its config. The merge of this PR is the first deploy run. It changes `src/`, `deploy/` and the workflows, so the paths filter matches, and with the workload paused it should end paused with the new image in the template. If authentication fails, the provider condition is the first suspect (fix with `gcloud iam workload-identity-pools providers update-oidc`, no code change).
+- **Until the ruleset exists (G9, M8.8), a red PR can still be merged.** `deploy.yml`'s own CI job still blocks the deploy of such a merge.
+- **A whole-directory `kubectl apply -f deploy/k8s/` rolls the image back** to the bootstrap tag. Documented in the README, the manifest comment and here. M10 could add a guard (e.g. a placeholder tag the cluster rejects).
+- **A live deploy is a short outage** (`Recreate`, one replica). Deliveries in that window get a 502 and GitHub doesn't retry them (D3). Redeliver, or push again.
+- **No automatic rollback.** A failed live rollout leaves the failing pod (the deploy job is red). Roll back with `deploy/deploy.sh <earlier tag>` or `kubectl rollout undo`. M10's runbook rehearses it.
+- **A manual pause or resume during a deploy** can leave a mixed state (the script reads the state once). The concurrency group serialises deploys, not manual commands.
+- **Cold start ~2½ min against a 5-minute rollout timeout** (M8.6). If Autopilot or the CSI driver gets slower, raise `--timeout` in `deploy.sh`.
+- **`roles/container.developer` is project-wide.** Narrower: `container.clusterViewer` + namespace RBAC. M10 hardening.
+- **Two builds per deploy** (CI's `image` job and the deploy job's own build, which is the one smoke-tested and pushed). About a minute, free.
+- **Dependabot:** a uv image bump needs the same version in `ci.yml` (a test fails until then); the Python base stays on 3.12 by design; Python dependencies aren't covered.
+- **Still open from M7:** certificate renewal needs the load balancer up for a while from about **2026-12-29** (expiry 2027-01-28). M8.8's live deploy could be scheduled in that window. The allowlist has one account; resource tuning and library warnings (M10).
+- **Not adopted:** `ruff format` (50 files would change), `actionlint` locally (GitHub accepted the workflows in M8.6).

@@ -1,6 +1,6 @@
 # deploy/k8s — AvivOps on GKE Autopilot
 
-Plain manifests (architecture D10), applied with `kubectl apply -f deploy/k8s/`. The numeric prefixes set the apply order: kubectl reads a directory's files alphabetically, and the Namespace must exist first. Plans and verification: [10-m6-plan.md](../../docs/avivops/phase-1/10-m6-plan.md) (workload) and [11-m7-plan.md](../../docs/avivops/phase-1/11-m7-plan.md) (public HTTPS endpoint).
+Plain manifests (architecture D10), applied by [`deploy/deploy.sh`](../deploy.sh), which `.github/workflows/deploy.yml` runs on every merge to `main` that changes the image or the manifests (M8). The numeric prefixes set the apply order: the script applies the files alphabetically, and the Namespace must exist first. **Never `kubectl apply -f deploy/k8s/` by hand any more:** the image tag in `30-deployment.yaml` is only the bootstrap tag (M6), so a whole-directory apply rolls the cluster back to it (and also recreates the Ingress and sets `replicas: 1`). Plans and verification: [10-m6-plan.md](../../docs/avivops/phase-1/10-m6-plan.md) (workload), [11-m7-plan.md](../../docs/avivops/phase-1/11-m7-plan.md) (public HTTPS endpoint) and [12-m8-plan.md](../../docs/avivops/phase-1/12-m8-plan.md) (CI/CD).
 
 | File | Object | Notes |
 |---|---|---|
@@ -18,7 +18,7 @@ Outside the cluster (created once by hand, M7.1–M7.2): the global static IP `a
 
 **No secrets here.** Only the names of Secret Manager secrets appear. Values reach the pod as read-only files under `/run/secrets/avivops/` and are read through `AVIVOPS_WEBHOOK_SECRET_FILE`, `AVIVOPS_GITHUB_APP_PRIVATE_KEY_PATH` and `ANTHROPIC_API_KEY_FILE`. `tests/avivops/test_k8s_manifests.py` enforces this and the rest of the policy offline.
 
-## Prerequisites (once; docs/avivops/phase-1/04-external-setup-checklist.md C1–C7)
+## Prerequisites (once; docs/avivops/phase-1/04-external-setup-checklist.md C1–C9)
 
 | Resource | Value |
 |---|---|
@@ -27,28 +27,40 @@ Outside the cluster (created once by hand, M7.1–M7.2): the global static IP `a
 | Cluster | Autopilot `avivops`, `us-central1`, `--enable-secret-manager` |
 | Secrets | `github-webhook-secret`, `github-app-private-key`, `anthropic-api-key` |
 | IAM | `roles/secretmanager.secretAccessor` on each secret for `principal://iam.googleapis.com/projects/936912439652/locations/global/workloadIdentityPools/aviv-517610.svc.id.goog/subject/ns/avivops/sa/avivops` |
+| CI identity (M8.4, C9) | WIF pool `github`, provider `github-actions` (repository ID `1451926991`, `main`, `deploy.yml`, environment `production`); service account `github-deployer@aviv-517610.iam.gserviceaccount.com` (AR writer on `avivops`, `container.developer`); no keys |
 
-## Build and push an image
+## Deploy (M8): merge to `main`
 
-The tag is the commit whose source is in the image (`git rev-parse --short=12 HEAD`). Autopilot nodes are `linux/amd64`.
+A merged PR that changes `src/`, `pyproject.toml`, `uv.lock`, the Dockerfile, `deploy/` or the workflows starts `deploy.yml`: CI (ruff, tests, image smoke test) → Workload Identity Federation as `github-deployer` (no key) → `docker build --platform linux/amd64` → smoke test of that image → push `us-central1-docker.pkg.dev/aviv-517610/avivops/avivops:<first 12 hex of the commit SHA>` → GKE credentials → `deploy/deploy.sh <image>`. Docs-only merges don't deploy. *Actions → deploy → Run workflow* deploys `main`'s head on demand. One deploy runs at a time.
 
-```bash
-TAG=$(git rev-parse --short=12 HEAD)
-IMAGE=us-central1-docker.pkg.dev/aviv-517610/avivops/avivops:$TAG
-docker build --platform linux/amd64 -t "$IMAGE" .
-docker push "$IMAGE"
-```
+**`deploy.sh` keeps the paused or live state.** It reads the Deployment's replicas and whether the Ingress exists, applies every manifest except the Deployment and the Ingress, applies the Deployment with the new image (one rollout), re-applies the Ingress **only if it existed**, and waits for the rollout (`/healthz` readiness). Then:
 
-Then set that tag in `30-deployment.yaml`. M8 automates this with `kubectl set image`.
+| State before | What the deploy does | State after | Extra cost |
+|---|---|---|---|
+| **Paused** (replicas 0, no Ingress) | starts one pod to prove the image runs, then scales back to 0 (also if a step fails) | paused, the new image in the template | ~2½ min of pod time from a cold start (new Autopilot node), < $0.001 |
+| **Live** (replicas 1 + Ingress) | restarts on the new image (`Recreate`: deliveries in that window get a 502), then checks `https://api.avivops.com/healthz` 200 and an unsigned webhook 401 | live | none |
+| *Short break* (Ingress, replicas 0) | as paused, keeps the Ingress | short break | as paused |
 
-## Deploy
+Don't pause or resume by hand while a deploy runs: the script reads the state once, at its start.
+
+**By hand** (same script, your credentials; e.g. after a cluster rebuild, or to redeploy a tag):
 
 ```bash
 gcloud container clusters get-credentials avivops --location us-central1
-kubectl apply --dry-run=server -f deploy/k8s/
-kubectl apply -f deploy/k8s/
-kubectl -n avivops rollout status deploy/avivops --timeout=5m
+deploy/deploy.sh --dry-run us-central1-docker.pkg.dev/aviv-517610/avivops/avivops:<sha12>   # server dry run, changes nothing
+deploy/deploy.sh us-central1-docker.pkg.dev/aviv-517610/avivops/avivops:<sha12>
 ```
+
+Which image is deployed, and which exist:
+
+```bash
+kubectl -n avivops get deploy avivops -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'
+gcloud artifacts docker images list us-central1-docker.pkg.dev/aviv-517610/avivops/avivops --include-tags --sort-by=~UPDATE_TIME --limit=10
+```
+
+Artifact Registry keeps the 10 newest images and deletes older ones after 30 days ([`../artifact-registry-cleanup.json`](../artifact-registry-cleanup.json), applied once with `gcloud artifacts repositories set-cleanup-policies avivops --location=us-central1 --policy=deploy/artifact-registry-cleanup.json --no-dry-run`). **Rollback** = `deploy/deploy.sh` with an earlier tag from that list (or `kubectl -n avivops rollout undo deploy/avivops` while live); M10's runbook covers it.
+
+Building locally is only for experiments (`docker build --platform linux/amd64 -t avivops:dev .`, then `deploy/smoke-test.sh avivops:dev`). Images reach Artifact Registry only through `deploy.yml`.
 
 ## Check
 
@@ -85,11 +97,11 @@ So the workload is **paused by default** and resumed for testing or demos (11-m7
 | | Commands | Takes | Charges while in this state |
 |---|---|---|---|
 | **Pause** (Ingress first, so traffic stops before the pod drains) | `kubectl -n avivops delete -f deploy/k8s/60-ingress.yaml`<br>`kubectl -n avivops scale deploy/avivops --replicas=0` | seconds (running reviews drain first, ≤ 90 s) | IP only: $0.01/h |
-| **Resume** | `kubectl apply -f deploy/k8s/`<br>`kubectl -n avivops rollout status deploy/avivops --timeout=5m`<br>then wait for `curl -sS https://api.avivops.com/healthz` → 200 | pod Ready ~40 s; **HTTPS ~5½ min** (measured 2026-12-14) | LB $0.025/h + pod ≈ $0.016/h ≈ **$0.04/h** (the IP is then free) |
+| **Resume** (changed in M8) | `kubectl apply -f deploy/k8s/60-ingress.yaml`<br>`kubectl -n avivops scale deploy/avivops --replicas=1`<br>`kubectl -n avivops rollout status deploy/avivops --timeout=5m`<br>then wait for `curl -sS https://api.avivops.com/healthz` → 200 | pod Ready ~40 s on a warm node, ~2½ min from a cold one (M8.6); **HTTPS ~5½ min** (measured 2026-12-14) | LB $0.025/h + pod ≈ $0.016/h ≈ **$0.04/h** (the IP is then free) |
 | **Is it running?** | `kubectl -n avivops get deploy,pods,ingress`<br>`gcloud compute forwarding-rules list` (empty while paused) | | |
 | *Short break* (pod only) | `kubectl -n avivops scale deploy/avivops --replicas=0` | | **The LB keeps billing** ($0.025/h). Only for a few minutes |
 
-`kubectl apply -f deploy/k8s/` both recreates the Ingress and sets `replicas: 1`, so it is the resume, and it also undoes a pause. Webhooks GitHub sends while paused aren't delivered and aren't retried. Redeliver them from the App's *Advanced → Recent Deliveries*, or push again.
+Resume is the mirror image of the pause and keeps the deployed image. Until M8 it was `kubectl apply -f deploy/k8s/`; that now rolls the image back to the bootstrap tag, so don't use it. Webhooks GitHub sends while paused aren't delivered and aren't retried. Redeliver them from the App's *Advanced → Recent Deliveries*, or push again.
 
 **Certificate renewal:** the Google-managed certificate lasts 45 days (the current one expires 2027-01-28) and is renewed from about 30 days before expiry, **only while the LB is up**. Resume for a while in that window (from about 2026-12-29) and check that `gcloud compute ssl-certificates list` shows a later expiry. If a resume ever finds it expired or failed, wait for re-provisioning (up to ~60–90 min), or `kubectl delete -f deploy/k8s/50-managedcertificate.yaml` and apply it again.
 
@@ -108,10 +120,12 @@ The static IP and the DNS record are outside the cluster and survive too (delete
 ```bash
 gcloud container clusters create-auto avivops --location us-central1 --enable-secret-manager   # ~10 min
 gcloud container clusters get-credentials avivops --location us-central1
-kubectl apply -f deploy/k8s/ && kubectl -n avivops rollout status deploy/avivops --timeout=5m
+deploy/deploy.sh us-central1-docker.pkg.dev/aviv-517610/avivops/avivops:<newest tag>   # no Deployment yet = paused: verifies, ends at 0
 ```
+
+Then resume as above. (Or *Actions → deploy → Run workflow*, which does the same with `main`'s head.)
 
 ## Restart, rotate
 
 - Restart (or pick up a rotated secret version): `kubectl -n avivops rollout restart deploy/avivops`. The old pod drains running reviews for up to 90 s; queued reviews are lost (D3).
-- Remove only the workload (namespace, pod, service, Ingress and the managed certificate; the cluster, IP and DNS stay): `kubectl delete -f deploy/k8s/`. A later apply then provisions a new certificate (up to ~60–90 min).
+- Remove only the workload (namespace, pod, service, Ingress and the managed certificate; the cluster, IP and DNS stay): `kubectl delete -f deploy/k8s/`. To bring it back, `deploy/deploy.sh <image>` (ends paused), then resume; the new certificate takes up to ~60–90 min.
