@@ -32,6 +32,8 @@ LOG_FIELDS = (
     "reason",
     "status",
     "allowed_accounts",
+    "allowed",
+    "fields",
 )
 
 _HANDLER_MARK = "_avivops_json_handler"

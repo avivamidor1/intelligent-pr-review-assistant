@@ -63,9 +63,12 @@ def test_verify_signature_rejects(header: str | None, reason: str) -> None:
 # --- through the app ----------------------------------------------------------------------
 
 
-def test_valid_signed_request_is_accepted(client: TestClient, signed: SignedRequest) -> None:
-    response = _post(client, *signed(PAYLOAD))
-    assert response.status_code == 202
+def test_valid_signed_request_passes_the_checks(
+    client: TestClient, signed: SignedRequest
+) -> None:
+    # A `ping` passes every check and is only logged (M2.3); see test_filter.py for the rest.
+    response = _post(client, *signed(PAYLOAD, event="ping"))
+    assert (response.status_code, response.json()) == (200, {"status": "logged"})
 
 
 def test_signed_with_another_secret_is_401(client: TestClient) -> None:
@@ -148,7 +151,7 @@ def test_body_at_limit_is_accepted(client: TestClient) -> None:
     filler = LIMIT - len(json.dumps({"zen": ""}).encode())
     body = json.dumps({"zen": "x" * filler}).encode()
     assert len(body) == LIMIT
-    assert _post(client, body, webhook_headers(body)).status_code == 202
+    assert _post(client, body, webhook_headers(body, event="ping")).status_code == 200
 
 
 # --- headers and JSON (after a valid signature) -------------------------------------------

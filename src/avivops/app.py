@@ -18,7 +18,7 @@ from fastapi.responses import JSONResponse
 
 from avivops.logging import configure_logging, get_logger
 from avivops.settings import Settings, load_settings, log_level_number
-from avivops.webhooks import WebhookRejected, delivery_id_for_log, receive
+from avivops.webhooks import WebhookRejected, classify, delivery_id_for_log, receive
 
 log = get_logger("app")
 
@@ -76,11 +76,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 {"status": "rejected", "reason": rejected.reason},
                 status_code=rejected.status_code,
             )
-        # M2.3 adds the event filter and the allowlist, M2.4 the dedupe and the queue.
-        log.info(
-            "webhook accepted",
-            extra={"delivery_id": delivery.delivery_id, "event": delivery.event, "status": 202},
-        )
+        decision = classify(delivery, settings.allowed_account_ids)
+        extra = {"delivery_id": delivery.delivery_id, "event": delivery.event} | decision.log
+
+        if decision.kind == "log_only":
+            log.info("webhook logged", extra=extra | {"outcome": "logged", "status": 200})
+            return JSONResponse({"status": "logged"}, status_code=200)
+        if decision.kind == "ignored":
+            log.info(
+                "webhook ignored",
+                extra=extra | {"outcome": "ignored", "reason": decision.reason, "status": 200},
+            )
+            return JSONResponse({"status": "ignored", "reason": decision.reason}, status_code=200)
+
+        # M2.4 adds the dedupe and the queue.
+        log.info("webhook accepted", extra=extra | {"outcome": "accepted", "status": 202})
         return JSONResponse({"status": "accepted"}, status_code=202)
 
     return app

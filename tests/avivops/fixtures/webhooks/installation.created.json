@@ -1,0 +1,41 @@
+{
+  "action": "created",
+  "installation": {
+    "id": 55501,
+    "account": {
+      "login": "avivops-test",
+      "id": 101,
+      "node_id": "U_kgDOAAAAZQ",
+      "type": "User",
+      "site_admin": false,
+      "html_url": "https://github.com/avivops-test"
+    },
+    "repository_selection": "selected",
+    "app_id": 4242,
+    "target_type": "User",
+    "permissions": {
+      "contents": "read",
+      "metadata": "read",
+      "pull_requests": "write"
+    },
+    "events": [
+      "pull_request"
+    ]
+  },
+  "repositories": [
+    {
+      "id": 900001,
+      "name": "review-sandbox",
+      "full_name": "avivops-test/review-sandbox",
+      "private": true
+    }
+  ],
+  "sender": {
+    "login": "avivops-test",
+    "id": 101,
+    "node_id": "U_kgDOAAAAZQ",
+    "type": "User",
+    "site_admin": false,
+    "html_url": "https://github.com/avivops-test"
+  }
+}
