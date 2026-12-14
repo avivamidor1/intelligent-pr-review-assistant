@@ -39,7 +39,7 @@ spec:
       containers:
         - name: avivops
           # The tag is the commit whose source is in the image; M8 replaces it per deploy.
-          image: us-central1-docker.pkg.dev/aviv-517610/avivops/avivops:8adeb2d0e1c9
+          image: us-central1-docker.pkg.dev/aviv-517610/avivops/avivops:ef5a8ee13eb3
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

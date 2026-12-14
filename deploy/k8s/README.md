@@ -56,7 +56,37 @@ kubectl -n avivops logs deploy/avivops
 
 Never print the mounted files' contents. To check they are readable, list them only: `ls -ln /run/secrets/avivops`.
 
-## Restart, rotate, stop
+## Pause and resume (stop paying when you're not testing)
+
+Autopilot bills **running pods**. The cluster's own fee ($0.10/h) is covered by the GKE free tier while this is the billing account's only Autopilot/zonal cluster, so pausing the pod stops the compute charges. Everything else stays in place: the cluster, secrets, IAM and images (a few cents a month for storage).
+
+| | One-liner | Takes | Charges while stopped |
+|---|---|---|---|
+| **Pause** (recommended) | `kubectl -n avivops scale deploy/avivops --replicas=0` | seconds (running reviews drain first, ≤ 90 s) | ~0 (cluster fee covered by the free tier) |
+| **Resume** | `kubectl -n avivops scale deploy/avivops --replicas=1 && kubectl -n avivops rollout status deploy/avivops --timeout=5m` | ~1–2 min (Autopilot may add a node first) | pod ≈ $0.016/h |
+| **Is it running?** | `kubectl -n avivops get deploy,pods` | | |
+
+`kubectl apply -f deploy/k8s/` also resumes, since the manifest says `replicas: 1`. Webhooks GitHub sends while the pod is paused aren't delivered and won't be retried automatically. Redeliver them from the App's *Advanced → Recent Deliveries*, or just push again.
+
+From M7 on, the load balancer and static IP **keep billing while the pod is paused**. The M7 plan covers pausing those.
+
+### Full teardown and rebuild (only if needed)
+
+Deleting the cluster saves nothing more while the free tier covers it. Use it to clean up for good, or if the free tier stops applying.
+
+```bash
+gcloud container clusters delete avivops --location us-central1 --quiet   # ~5 min
+```
+
+Secrets, their IAM bindings and the images survive: the IAM principal names the namespace and service account, not the cluster. To bring it back:
+
+```bash
+gcloud container clusters create-auto avivops --location us-central1 --enable-secret-manager   # ~10 min
+gcloud container clusters get-credentials avivops --location us-central1
+kubectl apply -f deploy/k8s/ && kubectl -n avivops rollout status deploy/avivops --timeout=5m
+```
+
+## Restart, rotate
 
 - Restart (or pick up a rotated secret version): `kubectl -n avivops rollout restart deploy/avivops`. The old pod drains running reviews for up to 90 s; queued reviews are lost (D3).
-- Stop paying for the pod: `kubectl delete -f deploy/k8s/`.
+- Remove only the workload (namespace, pod, service; the cluster stays): `kubectl delete -f deploy/k8s/`.
