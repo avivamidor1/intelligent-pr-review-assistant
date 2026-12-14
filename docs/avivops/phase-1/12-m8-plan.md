@@ -107,3 +107,14 @@ Prices from Google's and GitHub's pricing pages as I know them; I re-check the A
 
 ## Out of scope
 E2E against a real PR and the test-repo token (M9); alerts, runbook, rollback rehearsal, SSL policy, resource tuning, a narrower deploy role (M10); `ruff format`; Python dependency updates via Dependabot; staging, Terraform, progressive delivery (Phase 2, D10).
+
+---
+
+## Implementation notes
+
+### M8.1: ruff rule set (2026-12-14)
+`[tool.ruff]` in `pyproject.toml`: `select = ["E4", "E7", "E9", "F", "I", "UP", "B", "SIM"]`, `target-version = "py312"`, as in decision 1. Two settings were added that the plan didn't name:
+- `line-length = 120`. It only sets where the import sorter wraps (E501 stays off). At ruff's default of 88, 5 of the 7 import findings were re-wrapping existing one-line imports. The code has no single width (168 lines over 110 characters, 41 over 120), and 120 keeps today's imports as they are.
+- `src = ["src"]`. With ruff's default roots (`.` and `src`), the local `langfuse/` compose folder made the `langfuse` package look first-party, and the sorter moved a `langfuse` import in `observability.py` into the wrong order.
+
+With those two settings the rule set found **8**, not 13: 2 import-sorting fixes (a stray blank line in `observability.py`, one misplaced import in `tests/test_pipeline.py`); 3 UP047 (`llm.py`'s generic functions now use PEP 695 syntax, `def f[SchemaT: BaseModel](…)`, and the module-level `TypeVar` is gone; the bound was checked at runtime); 2 B905; 1 SIM115 (`cli.py`, `# noqa` with the reason). **One B905 deviates from the plan:** in `test_tool_output_bounds`, `strict=True` failed. The header list is capped at `TOOL_MAX_HUNK_HEADERS` while `search_diff` returns every hunk, so the test pairs only the first ones. That `zip` is `strict=False` with a comment; the other (`test_jev_routing`, lengths asserted just before) is `strict=True`. `uv run ruff check .` clean; 697 passed (with an empty environment).

@@ -26,7 +26,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
-from typing import Any, Literal, TypeVar
+from typing import Any, Literal
 
 import anthropic
 from langchain.agents.middleware import AgentMiddleware
@@ -39,7 +39,6 @@ from pydantic import BaseModel
 from . import config
 
 Effort = Literal["low", "medium", "high"]
-SchemaT = TypeVar("SchemaT", bound=BaseModel)
 
 
 class LLMError(Exception):
@@ -97,7 +96,7 @@ class Usage:
         )
 
 
-def structured_call(
+def structured_call[SchemaT: BaseModel](
     schema: type[SchemaT], *, effort: Effort, system: str, user: str
 ) -> tuple[SchemaT, Usage]:
     """One LLM call returning a validated `schema` instance and its usage.
@@ -109,7 +108,7 @@ def structured_call(
     return _structured(schema, effort, _messages(system, user))
 
 
-def structured_call_messages(
+def structured_call_messages[SchemaT: BaseModel](
     schema: type[SchemaT], *, effort: Effort, system: str, messages: list[BaseMessage]
 ) -> tuple[SchemaT, Usage]:
     """Like `structured_call`, over an existing conversation: the risk agent's recovery call
@@ -118,7 +117,9 @@ def structured_call_messages(
     return _structured(schema, effort, [_system(system), *messages])
 
 
-def _structured(schema: type[SchemaT], effort: Effort, messages: list[BaseMessage]) -> tuple[SchemaT, Usage]:
+def _structured[SchemaT: BaseModel](
+    schema: type[SchemaT], effort: Effort, messages: list[BaseMessage]
+) -> tuple[SchemaT, Usage]:
     """The one place a structured call is made: JSON-schema output, raw message kept for usage."""
     model = _claude(effort).with_structured_output(schema, method="json_schema", include_raw=True)
     return _interpret(model.invoke(messages))

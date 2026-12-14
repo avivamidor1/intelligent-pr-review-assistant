@@ -27,10 +27,10 @@ import anthropic
 import httpx
 import httpx2
 import pytest
-from langgraph.errors import GraphRecursionError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
+from langgraph.errors import GraphRecursionError
 
 from agent_workflow import cli, config, llm, nodes, prompts, risk_agent, router, tools
 from agent_workflow.graph import build_graph
@@ -900,7 +900,8 @@ def test_tool_output_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
     listed = re.findall(r"line (\d+) \(page (\d+)\): @@ -(\d+),", header_line)
     assert len(listed) == config.TOOL_MAX_HUNK_HEADERS and {p for _, p, _ in listed} != {"1"}
     hits = tools.search_diff(ctx, "^@@ ").splitlines()
-    for (line, page, hunk), hit in zip(listed, hits):
+    # The header list is capped; search_diff returns every hunk, so only the first ones pair up.
+    for (line, page, hunk), hit in zip(listed, hits, strict=False):
         assert hit.startswith(f"{path}:{line} (page {page}): @@ -{hunk},")
         assert f"\n@@ -{hunk},1 +{hunk},1 @@ " in tools.read_file_diff(ctx, path, int(page)).text
 
@@ -1562,7 +1563,7 @@ def test_jev_routing(monkeypatch: pytest.MonkeyPatch, pr: PRInput, env: dict[str
     assert len(requests) == len(script)
     if line is not None:
         assert router.describe_route(decision) == line
-    assert len(got_notes) == len(notes) and all(pattern.match(n) for pattern, n in zip(notes, got_notes))
+    assert len(got_notes) == len(notes) and all(pattern.match(n) for pattern, n in zip(notes, got_notes, strict=True))
     texts = [router.describe_route(decision), *got_notes]
     assert not any(secret in text for secret in (env.get("JEV_API_KEY", "test-key"), FAKE_SECRET) for text in texts)
 

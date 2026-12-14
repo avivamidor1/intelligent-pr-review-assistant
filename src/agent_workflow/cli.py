@@ -121,7 +121,9 @@ def write_output(output: ReviewOutput, path: Path) -> None:
     Raises OSError; the temp file is removed first. A symlink at `path` is replaced by the
     file, not followed."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    handle = tempfile.NamedTemporaryFile(
+    # Opened outside `with` on purpose: its name is needed for the cleanup in `except` below,
+    # and the `with handle:` inside the try closes it.
+    handle = tempfile.NamedTemporaryFile(  # noqa: SIM115
         "w", encoding="utf-8", dir=path.parent, prefix=f".{path.name}.", suffix=".tmp", delete=False
     )
     temp = Path(handle.name)
