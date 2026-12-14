@@ -246,8 +246,11 @@ src/avivops/                     # NEW: the service
   queue.py                       # JobQueue: bounded queue, worker threads, dedupe, coalescing
   review_job.py                  # orchestrates one job: fetch → adapt → engine → render → post
   github_auth.py                 # App JWT, installation token cache
-  github_client.py               # REST calls, pagination, retries, rate limits
+  github_http.py                 # shared transport: headers, timeouts, retries, rate limits, errors (M3.3a)
+  github_client.py               # REST calls for one repository, pagination, 401 renewal
+  dry_run.py                     # M3.4 tool: fetch a PR as the App, print PRInput (no LLM, no writes)
   adapter.py                     # GitHub PR + files → PRInput dict
+  context.py                     # repository context from the base branch (D6, M1.3)
   render.py                      # ReviewOutput → Markdown comment
 tests/test_pipeline.py           # unchanged
 tests/avivops/                   # NEW: unit + integration tests (offline), recorded payload fixtures

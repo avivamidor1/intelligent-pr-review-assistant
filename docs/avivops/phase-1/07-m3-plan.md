@@ -1,6 +1,6 @@
 # 07 — M3 plan (Step B): GitHub App & GitHub client
 
-> Written 2026-12-14 · **Status: approved 2026-12-14.**
+> Written 2026-12-14 · **Status: approved 2026-12-14; M3.1–M3.5 ✅ 2026-12-14. M3 complete.** Implementation notes at the end.
 > Branch: `avivops/m3-github-client` (from `main` at `151c503`).
 
 ## Goal
@@ -125,3 +125,30 @@ The review job, worker threads, coalescing and the comment upsert logic (M4) · 
 - **Recursive trees on huge repositories** are returned truncated by GitHub (`truncated: true`); the client returns the flag, and M1.3 only needs the top two levels and a handful of known file names, so a truncated tree still mostly works. A repository so large that its root files fall outside the truncated tree is a known limitation, noted in the comment's provenance.
 - **Secondary rate-limit detection** relies on GitHub's documented headers and message; I'll check the current docs in Step C.
 - **Fixtures for errors are hand-built** from GitHub's documented responses; the manual dry-run checks the happy path for real.
+
+---
+
+## Implementation notes (M3.2–M3.4 — 2026-12-14)
+
+What was built differs from the plan above in these details, each approved in its Step C:
+
+- **JWT issuer = client ID** (M3.2). GitHub's JWT docs accept the App ID or the client ID and recommend the client ID. Variables: `AVIVOPS_GITHUB_APP_CLIENT_ID`, `AVIVOPS_GITHUB_APP_PRIVATE_KEY_PATH` (checklist G7 and `.env.example` updated). The key file must be an unencrypted PEM RSA key of at least 2,048 bits and at most 64 KiB; it's loaded once (`PrivateKey`, redacted `repr`).
+- **Versions:** `pyjwt` 2.15.1 with `cryptography` 51.0.1 (+ `cffi`, `pycparser`). REST API version header `2026-03-10` (GitHub's current; without it GitHub uses 2022-11-28). GitHub is rolling out a longer installation-token format since April 2026, so nothing assumes a token's length or prefix.
+- **New module `github_http.py`** (M3.3a): the shared transport (headers, timeouts, redirects, host check, `send()` with the retry policy, typed errors). It exists so `github_auth.py` and `github_client.py` can both use the retry layer without importing each other. Errors: `GitHubError` → `GitHubNotFound`, `GitHubUnauthorized`, `GitHubRateLimited` (`retry_after_s`), `GitHubUnavailable`, `GitHubAPIError`; `GitHubAuthError` is a `GitHubError` too.
+- **Rate limits, per GitHub's docs:** `retry-after`, else `x-ratelimit-reset` when `x-ratelimit-remaining: 0`, else (a secondary limit without headers) **60 s**, doubling per hit, so a second hit in one call exceeds the 60 s cap and fails. A 403 counts as a rate limit only with one of those headers or the "secondary rate limit" message; other 403s fail at once.
+- **Redirects are followed** (GitHub treats 301/302/307 as normal); httpx drops `Authorization` on a cross-host redirect (tested). **Requests go only to `https://api.github.com`**, also when the URL comes from a `Link` header.
+- **Tree lookup = 2 calls** (M3.3b): GitHub documents `tree_sha` as a tree SHA or a ref name, not a commit SHA, so the client reads the base commit's tree SHA first. `recursive` is sent as `1` (any value enables it, even `false`).
+- **`send(stream=True)`** (M3.3b): `get_file_text` reads the raw media type as a stream and stops at 64 KiB; error bodies are still read and classified.
+- **`GitHubClient(http, tokens, installation_id, repository_id, repo)`**: bound to one repository by ID (token) and name (URLs). Inputs from PR data are checked before any request: relative paths without `.`/`..`/empty segments or control characters, percent-encoded per segment; hex SHAs (40 or 64); positive numbers; comment bodies 1–65,536 characters.
+- **`IssueComment`** carries `app_client_id`/`app_slug` from `performed_via_github_app`, so M4 can check a marker comment was written by our App (compare with `AVIVOPS_GITHUB_APP_CLIENT_ID`). Comments are listed oldest first, up to 1,000.
+- **Dry-run** (M3.4): also takes `--repo-id` (tokens are scoped by repository ID, which must be known before the first token; M4 gets it from the webhook). It checks the PR's base repository matches `--repo`/`--repo-id`. stdout = `PRInput` JSON only; summary and plain-text logs on stderr (the service's JSON logger writes to stdout, so it isn't used). Exit codes 0/2/3/4/5.
+- **Live run** (2026-12-14) against `avivamidor1/avivops-sandbox` PR #1 (private repository): plain and `--context` both exit 0; `PRInput: valid`, 1 file; context from `AGENTS.md`, `README.md` and the file tree (334 characters). This confirmed the client-ID JWT, repository-scoped tokens, the commit → tree lookup and raw file reads on the real API.
+- **`requirements.txt`** regenerated with `uv export` (it had missed M2's `fastapi`/`uvicorn` too). `.env.example` now lists the M2 and M3 `AVIVOPS_*` variables, without values.
+- **Tests:** 537 pass (186 new in M3), all offline; a throwaway RSA key is generated per test session, no key file is committed. Lint: `ruff check src/avivops tests/avivops` is clean.
+
+### Known limitations (carried to M4)
+- Only the success path ran against real GitHub; rate limits, 401 renewal and retries are tested offline only.
+- Secondary-limit detection without headers relies on GitHub's message wording ("secondary rate limit").
+- A token request holds the token-cache lock through its retries (up to about a minute in the worst case); fine with a few workers.
+- `InstallationTokenProvider` and the HTTP client are created per process; M4 decides their lifetime in the service (lifespan) and loads `GitHubAppSettings` at startup (fail fast).
+
