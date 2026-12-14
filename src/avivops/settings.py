@@ -14,6 +14,12 @@ The GitHub App's own settings (M3.2, docs/avivops/phase-1/07-m3-plan.md) are a s
 `GitHubAppSettings`, loaded only where GitHub is called: the client ID (the JWT issuer, as
 GitHub recommends) and the path of the App's private key. The key file is read and parsed at
 load time, so a wrong file stops the process at startup, not at the first review.
+
+Secrets as files (M6.1, docs/avivops/phase-1/10-m6-plan.md, decision 1): in GKE the Secret
+Manager add-on mounts secrets as files, so a secret variable `X` may instead be given as
+`X_FILE`, the path of a file holding it (`secret_from_env`). Setting both is an error. The
+file's surrounding whitespace is stripped, so a trailing newline doesn't change the secret.
+Used for `AVIVOPS_WEBHOOK_SECRET` here and for `ANTHROPIC_API_KEY` in the app's startup.
 """
 
 from __future__ import annotations
@@ -44,6 +50,9 @@ ENV_PREFIX = "AVIVOPS_"
 DEFAULT_MAX_BODY_BYTES = 25 * 1024 * 1024
 DEFAULT_DEDUPE_SIZE = 10_000
 MIN_SECRET_LENGTH = 16
+FILE_SUFFIX = "_FILE"
+# Webhook secrets and API keys are tens to hundreds of bytes. A larger file is the wrong file.
+MAX_SECRET_FILE_BYTES = 64 * 1024
 
 # The review worker queue (M4.1, docs/avivops/phase-1/08-m4-plan.md "New settings").
 DEFAULT_WORKERS = 2  # reviews are I/O-bound (~40 s, mostly waiting on Claude)
@@ -107,21 +116,62 @@ def _parse_account_ids(raw: str) -> frozenset[int]:
     return frozenset(ids)
 
 
+def _read_small_file(raw_path: str, var: str, max_bytes: int, what: str) -> bytes:
+    """The bytes of the file `var` names (`~` expanded). Errors name `var`, never the path's
+    contents. `what` names the expected content in the size error."""
+    path = Path(raw_path.strip()).expanduser()
+    try:
+        if not path.is_file():
+            raise SettingsError(f"{var}: no file at the given path")
+        if path.stat().st_size > max_bytes:
+            raise SettingsError(f"{var}: the file is too large to be {what}")
+        return path.read_bytes()
+    except OSError:
+        raise SettingsError(f"{var}: the file can't be read") from None
+
+
+def secret_from_env(env: Mapping[str, str], var: str) -> str | None:
+    """The secret `var`, from the variable itself or from the file `var_FILE` names.
+
+    `None` when neither is set. A non-blank `var` and a `var_FILE` together are an error, so
+    there's never a question which one is used. The file must be UTF-8 text; its surrounding
+    whitespace is stripped (a trailing newline from `--data-file` or a paste). An empty file
+    is an error. The value of `var` itself is returned as given, as before M6.1.
+    """
+    file_var = var + FILE_SUFFIX
+    path = env.get(file_var, "").strip()
+    if not path:
+        return env.get(var)
+    if env.get(var, "").strip():
+        raise SettingsError(f"set only one of {var} and {file_var}")
+    data = _read_small_file(path, file_var, MAX_SECRET_FILE_BYTES, "a secret")
+    try:
+        value = data.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        raise SettingsError(f"{file_var}: the file isn't UTF-8 text") from None
+    if not value:
+        raise SettingsError(f"{file_var}: the file is empty")
+    return value
+
+
 def load_settings(env: Mapping[str, str] | None = None) -> Settings:
     """Read and validate the settings. `env` defaults to the process environment."""
     env = os.environ if env is None else env
 
-    missing = [
-        _env_name(name)
-        for name in ("webhook_secret", "allowed_account_ids")
-        if _env_name(name) not in env
-    ]
+    secret_var, ids_var = _env_name("webhook_secret"), _env_name("allowed_account_ids")
+    webhook_secret = secret_from_env(env, secret_var)
+    missing = []
+    if webhook_secret is None:
+        missing.append(f"{secret_var} (or {secret_var}{FILE_SUFFIX})")
+    if ids_var not in env:
+        missing.append(ids_var)
     if missing:
         raise SettingsError(f"missing required environment variable(s): {', '.join(missing)}")
+    assert webhook_secret is not None
 
     values: dict[str, object] = {
-        "webhook_secret": env[_env_name("webhook_secret")],
-        "allowed_account_ids": _parse_account_ids(env[_env_name("allowed_account_ids")]),
+        "webhook_secret": webhook_secret,
+        "allowed_account_ids": _parse_account_ids(env[ids_var]),
     }
     for name in ("max_body_bytes", "dedupe_size", *_BOUNDED_INTS):
         raw = env.get(_env_name(name), "").strip()
@@ -211,15 +261,7 @@ def load_github_app_settings(env: Mapping[str, str] | None = None) -> GitHubAppS
 
 
 def _load_private_key(raw_path: str, var: str) -> PrivateKey:
-    path = Path(raw_path.strip()).expanduser()
-    try:
-        if not path.is_file():
-            raise SettingsError(f"{var}: no file at the given path")
-        if path.stat().st_size > MAX_PRIVATE_KEY_FILE_BYTES:
-            raise SettingsError(f"{var}: the file is too large to be a private key")
-        data = path.read_bytes()
-    except OSError:
-        raise SettingsError(f"{var}: the file can't be read") from None
+    data = _read_small_file(raw_path, var, MAX_PRIVATE_KEY_FILE_BYTES, "a private key")
     try:
         key = load_pem_private_key(data, password=None)
     except (ValueError, TypeError, UnsupportedAlgorithm):  # TypeError: an encrypted key

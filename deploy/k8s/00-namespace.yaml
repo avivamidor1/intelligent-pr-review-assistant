@@ -1,0 +1,7 @@
+# AvivOps namespace (M6.4, docs/avivops/phase-1/10-m6-plan.md).
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: avivops
+  labels:
+    app.kubernetes.io/name: avivops

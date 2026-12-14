@@ -184,6 +184,7 @@ Each decision answers: problem · why needed · alternatives · why this option 
 - **Alternatives:** GKE Standard (you manage node pools, more knobs, cheaper at high steady load); Cloud Run (not GKE).
 - **Why Autopilot:** no node management, per-pod billing, secure defaults (Workload Identity on, shielded nodes), good for a single small workload and for learning Kubernetes objects without cluster-ops toil.
 - **Ops:** Autopilot requires resource requests on pods; set requests like 0.5 vCPU / 1 GiB (reviews are I/O-bound). Check the GKE pricing page and the free-tier cluster-fee credit before creating.
+- **As built (M6):** cluster `avivops`, regional `us-central1`, Regular channel; Deployment with `replicas: 1` and `strategy: Recreate` (never two pods, since dedupe and coalescing are in memory), requests 250m CPU / 1 GiB, memory limit 1 GiB, no CPU limit. Measured at 3m CPU / ~120 MiB; tuning in M10.
 - **Phase:** 1. HPA / multiple replicas deferred (blocked by D3 anyway).
 
 ### D8 — Ingress + Google-managed certificate + reserved static IP
@@ -200,7 +201,8 @@ Each decision answers: problem · why needed · alternatives · why this option 
 - **Alternatives:** plain Kubernetes Secrets created by hand with `kubectl create secret` (simple; secrets live in the cluster's etcd, encrypted at rest by Google; no audit/versioning of the source); environment variables in the manifest (✗ ends up in git); JSON service-account keys (✗ long-lived credentials).
 - **Why:** Secret Manager gives versioning, IAM, audit logs and rotation; Workload Identity means the pod authenticates to Google with no key file.
 - **Ops:** one Google service account (or direct Workload Identity principal) with `roles/secretmanager.secretAccessor` on just these secrets. Rotation = add a new version + restart the pod.
-- **Phase:** 1. *Acceptable simplification if the add-on causes friction:* Kubernetes Secret created from local files, documented as temporary.
+- **As built (M6):** no Google service account. `roles/secretmanager.secretAccessor` is granted on each of the three secrets directly to the Workload Identity principal of the KSA `avivops/avivops`. A `SecretProviderClass` (`versions/latest`) mounts them as read-only files at `/run/secrets/avivops/`, and the service reads them through `AVIVOPS_WEBHOOK_SECRET_FILE`, `ANTHROPIC_API_KEY_FILE` and `AVIVOPS_GITHUB_APP_PRIVATE_KEY_PATH` (`X` and `X_FILE` are mutually exclusive; local runs keep using plain variables). No Kubernetes Secret and no Secret Sync; the pod spec holds no secret values. The App's client ID is a plain env var. The add-on's auto-rotation is off.
+- **Phase:** 1. The fallback (a Kubernetes Secret from local files) wasn't needed.
 
 ### D10 — CI/CD with GitHub Actions + Workload Identity Federation + plain manifests
 
@@ -241,8 +243,8 @@ src/avivops/                     # NEW: the service
   __init__.py
   __main__.py                    # container entrypoint: `python -m avivops`, reads PORT (M5.1)
   app.py                         # FastAPI app factory, routes, lifespan (start/stop worker)
-  settings.py                    # env-based settings (pydantic), validated at startup
-  logging.py                     # JSON log formatter, correlation IDs
+  settings.py                    # env-based settings (pydantic), validated; `*_FILE` secrets (M6.1)
+  logging.py                     # JSON log formatter, correlation IDs; Uvicorn log config (M6.2)
   webhooks.py                    # signature verification, event parsing and filtering
   queue.py                       # JobQueue: bounded queue, worker threads, dedupe, coalescing
   review_job.py                  # orchestrates one job: fetch → adapt → engine → render → post
@@ -257,8 +259,9 @@ tests/test_pipeline.py           # unchanged
 tests/avivops/                   # NEW: unit + integration tests (offline), recorded payload fixtures
 tests/e2e/                       # NEW: E2E script run by a workflow against the deployed service
 Dockerfile, .dockerignore        # NEW
-deploy/k8s/                      # NEW: namespace, serviceaccount, deployment, service, ingress,
-                                 #      managed-certificate, backendconfig/healthcheck, secret mount
+deploy/k8s/                      # NEW: 00-namespace, 10-serviceaccount, 20-secretproviderclass,
+                                 #      30-deployment, 40-service, README (M6); ingress,
+                                 #      managed-certificate, backendconfig/healthcheck (M7)
 .github/workflows/ci.yml         # NEW: tests on PR / push
 .github/workflows/deploy.yml     # NEW: build, push, deploy on main
 .github/workflows/e2e.yml        # NEW: manual / post-deploy E2E

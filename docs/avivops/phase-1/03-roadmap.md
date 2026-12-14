@@ -33,7 +33,7 @@ flowchart LR
 | M3 | GitHub App & GitHub client | ✅ ([07-m3-plan.md](07-m3-plan.md)) | GitHub App, test repo |
 | M4 | Review pipeline + local end-to-end | ✅ ([08-m4-plan.md](08-m4-plan.md)) | smee.io channel, Anthropic key |
 | M5 | Containerisation | ✅ ([09-m5-plan.md](09-m5-plan.md)) | Docker (installed) |
-| M6 | GCP foundation & first GKE deploy | ⬜ | gcloud, APIs, cluster, Artifact Registry, Secret Manager |
+| M6 | GCP foundation & first GKE deploy | ✅ ([10-m6-plan.md](10-m6-plan.md)) | gcloud, APIs, cluster, Artifact Registry, Secret Manager |
 | M7 | Domain, Ingress & HTTPS | ⬜ | DNS record at your DNS provider |
 | M8 | CI/CD with GitHub Actions | ⬜ | Workload Identity Federation |
 | M9 | E2E tests | ⬜ | Test-repo token as Actions secret |
@@ -149,11 +149,16 @@ M1 and M2 are independent and can be done in either order. M5 (Dockerfile) techn
 - **Objective:** the service runs in GKE, reachable via `kubectl port-forward`.
 - **Why:** separates "does it run in Kubernetes?" from "is it reachable from the internet?" — easier debugging.
 - **Tasks:**
-  - **M6.1** *(you)* Install gcloud + `gke-gcloud-auth-plugin`; set project/region; enable APIs; billing budget — checklist C1–C5.
-  - **M6.2** *(you, guided)* Artifact Registry Docker repo; build & push the image manually once.
-  - **M6.3** *(you, guided)* Create Autopilot cluster.
-  - **M6.4** *(you, guided)* Secret Manager secrets; enable Secret Manager add-on; IAM for the pod's Kubernetes service account (Workload Identity).
-  - **M6.5** `deploy/k8s/`: Namespace, ServiceAccount, Deployment (1 replica, requests/limits, readiness/liveness on `/healthz`, `terminationGracePeriodSeconds`, securityContext, secret volume), Service (ClusterIP). Apply manually.
+  - *As built (numbering follows [10-m6-plan.md](10-m6-plan.md); M6.0 was the plan):*
+  - ✅ **M6.1** *(done 2026-12-14)* Secrets from files: optional `AVIVOPS_WEBHOOK_SECRET_FILE` and `ANTHROPIC_API_KEY_FILE` (one of `X`/`X_FILE`, never both; size-capped, whitespace stripped). The Anthropic key goes into the process's environment only.
+  - ✅ **M6.2** *(done 2026-12-14)* Uvicorn's own logs as JSON on stdout through `JsonFormatter`; `GET /healthz` 2xx access lines dropped.
+  - ✅ **M6.3** *(you, done 2026-12-14)* GCP foundation (C1–C3): auth plugin, region `us-central1`, APIs enabled, budget alert ₪70/month.
+  - ✅ **M6.4** *(done 2026-12-14)* `deploy/k8s/` (Namespace, ServiceAccount, SecretProviderClass, Deployment, Service; numeric prefixes for apply order), its README (deploy, check, pause/resume, teardown) and 16 offline policy tests.
+  - ✅ **M6.5** *(you, done 2026-12-14)* Artifact Registry repo `avivops` (C4); `linux/amd64` image `…/avivops/avivops:ef5a8ee13eb3`, 75.5 MB compressed.
+  - ✅ **M6.6** *(you, done 2026-12-14)* Autopilot cluster `avivops` (C5), regional `us-central1`, Regular channel, GKE 1.36, Secret Manager add-on on. Server dry run accepted; Autopilot only added `ephemeral-storage: 1Gi`.
+  - ✅ **M6.7** *(you, done 2026-12-14)* Three secrets in Secret Manager (C6; a new production Anthropic key), `secretAccessor` per secret for the `avivops/avivops` KSA principal (C7).
+  - ✅ **M6.8** *(done 2026-12-14)* Applied and verified: 1/1 Ready, UID 10001, read-only FS, no SA token, no Kubernetes Secrets, no forbidden env vars; port-forward `/healthz` 200 and unsigned webhook 401; Cloud Logging all `jsonPayload` with correct severity; restart drains with `dropped: 0`. M6.8b: one live review from GKE through smee (sandbox PR #4), outcome `full` in 7.2 s.
+  - ✅ **M6.9** *(done 2026-12-14)* Docs, limitations carried into M7, PR.
 - **Deliverables:** pod Running/Ready; `kubectl port-forward` → `/healthz` 200; logs visible in Cloud Logging.
 - **Dependencies:** M5, external GCP setup.
 - **Technologies:** GKE Autopilot, Artifact Registry, Secret Manager, Workload Identity, kubectl.
