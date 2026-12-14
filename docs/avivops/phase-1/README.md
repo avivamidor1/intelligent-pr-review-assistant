@@ -11,6 +11,7 @@
 | [04-external-setup-checklist.md](04-external-setup-checklist.md) | Everything to do outside the repo (GitHub, GCP, DNS, secrets, CI), with doc links |
 | [05-m1-plan.md](05-m1-plan.md) | Repository context vs. review quality (D6 options), and the M1 plan (Step B) |
 | [06-m2-plan.md](06-m2-plan.md) | The M2 plan (Step B) and implementation notes: service skeleton & webhook receiver |
+| [07-m3-plan.md](07-m3-plan.md) | The M3 plan (Step B): GitHub App auth, GitHub client, dry-run |
 
 ---
 
