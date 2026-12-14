@@ -143,3 +143,7 @@ CI/CD, Workload Identity Federation, digest pinning (M8); E2E in CI (M9); alerts
 - **Budget:** kept at **₪70/month** (your choice; ₪85 was the suggested maximum for December). December is expected around ₪60–65, so the 90%/100% alerts may fire this month.
 - **kubectl:** you verified v1.36.7 (from the Google Cloud SDK) in your terminal. The shell I run in resolves `/opt/homebrew/bin/kubectl` v1.37.4. Both are within ±1 of the 1.36.6 server, so the M6 skew issue is resolved. The old 1.34 at `/usr/local/bin` (Docker Desktop's) is still on `PATH`, behind both.
 - **Static IP (C8):** `avivops-ip` = **`34.117.122.90`** (not secret): global, `EXTERNAL`, IPv4, Premium tier, created 2026-12-14 15:49 UTC. Status `RESERVED` with no users, so it bills $0.01/h until the Ingress attaches it in M7.4.
+
+### M7.2: DNS A record (2026-12-14, you)
+- `api.avivops.com.` `A` `34.117.122.90`, TTL 300, in the Cloud DNS zone `avivops-com`. Only the NS and SOA records existed before.
+- Checked: Google's authoritative server (`ns-cloud-c1`), `8.8.8.8` and `1.1.1.1` all return `34.117.122.90`. No AAAA record. No CAA records on `api.avivops.com` or `avivops.com`, so Google's CAs are allowed by default. DNS is ready for the certificate (no `FailedNotVisible` expected from DNS).
