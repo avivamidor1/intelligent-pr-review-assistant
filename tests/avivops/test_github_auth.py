@@ -14,7 +14,6 @@ import pytest
 from conftest import TEST_CLIENT_ID
 
 from avivops.github_auth import (
-    GITHUB_API_VERSION,
     JWT_BACKDATE_S,
     JWT_LIFETIME_S,
     TOKEN_REFRESH_MARGIN_S,
@@ -23,12 +22,22 @@ from avivops.github_auth import (
     InstallationTokenProvider,
     make_app_jwt,
 )
+from avivops.github_http import (
+    GITHUB_API_VERSION,
+    MAX_ATTEMPTS,
+    GitHubError,
+    GitHubUnavailable,
+)
 from avivops.logging import JsonFormatter
 
 NOW = 1_800_000_000.0  # a fixed "now", in Unix seconds
 INSTALLATION = 192455962
 REPO = 555001
 TOKEN = "ghs_test_token_value_never_logged_0123456789abcdef"
+
+
+def no_sleep(seconds: float) -> None:
+    """Retries in these tests never really wait."""
 
 
 def _iso(ts: float) -> str:
@@ -81,7 +90,7 @@ def github(clock: Clock) -> FakeGitHub:
 
 @pytest.fixture
 def provider(app_settings, github: FakeGitHub, clock: Clock) -> InstallationTokenProvider:
-    return InstallationTokenProvider(app_settings, github.client(), clock=clock)
+    return InstallationTokenProvider(app_settings, github.client(), clock=clock, sleep=no_sleep)
 
 
 # ---------------------------------------------------------------------------
@@ -230,15 +239,32 @@ def test_ids_must_be_positive_integers(provider, github: FakeGitHub, value) -> N
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("status", [401, 403, 404, 422, 500])
-def test_non_201_raises_without_body(app_settings, clock: Clock, status: int) -> None:
+@pytest.mark.parametrize("status", [401, 403, 404, 422, 500, 200])
+def test_failure_raises_without_body(app_settings, clock: Clock, status: int) -> None:
     body = {"message": f"leaked {TOKEN}"}  # must not be copied into the error
-    fake = FakeGitHub(clock, [httpx.Response(status, json=body, headers={"x-github-request-id": "R1"})])
-    provider = InstallationTokenProvider(app_settings, fake.client(), clock=clock)
+    attempts = MAX_ATTEMPTS if status == 500 else 1  # only the 5xx is retried
+    fake = FakeGitHub(
+        clock,
+        [httpx.Response(status, json=body, headers={"x-github-request-id": "R1"}) for _ in range(attempts)],
+    )
+    provider = InstallationTokenProvider(app_settings, fake.client(), clock=clock, sleep=no_sleep)
     with pytest.raises(GitHubAuthError) as info:
         provider.get(INSTALLATION, REPO)
     assert info.value.status == status and info.value.request_id == "R1"
     assert str(status) in str(info.value) and TOKEN not in str(info.value)
+    assert isinstance(info.value, GitHubError)
+    assert len(fake.requests) == attempts
+
+
+def test_token_request_retried_after_server_error(app_settings, clock: Clock) -> None:
+    ok = httpx.Response(201, json={"token": TOKEN, "expires_at": _iso(NOW + 3600)})
+    fake = FakeGitHub(clock, [httpx.Response(502), ok])
+    waits: list[float] = []
+    provider = InstallationTokenProvider(
+        app_settings, fake.client(), clock=clock, sleep=waits.append, rng=lambda: 0.0
+    )
+    assert provider.get(INSTALLATION, REPO).token == TOKEN
+    assert waits == [1.0]
 
 
 @pytest.mark.parametrize(
@@ -257,7 +283,7 @@ def test_non_201_raises_without_body(app_settings, clock: Clock, status: int) ->
 )
 def test_malformed_201_raises(app_settings, clock: Clock, body: bytes) -> None:
     fake = FakeGitHub(clock, [httpx.Response(201, content=body)])
-    provider = InstallationTokenProvider(app_settings, fake.client(), clock=clock)
+    provider = InstallationTokenProvider(app_settings, fake.client(), clock=clock, sleep=no_sleep)
     with pytest.raises(GitHubAuthError, match="malformed") as info:
         provider.get(INSTALLATION, REPO)
     assert TOKEN not in str(info.value)
@@ -265,8 +291,8 @@ def test_malformed_201_raises(app_settings, clock: Clock, body: bytes) -> None:
 
 def test_failed_request_is_not_cached(app_settings, clock: Clock) -> None:
     ok = httpx.Response(201, json={"token": TOKEN, "expires_at": _iso(NOW + 3600)})
-    fake = FakeGitHub(clock, [httpx.Response(500), ok])
-    provider = InstallationTokenProvider(app_settings, fake.client(), clock=clock)
+    fake = FakeGitHub(clock, [httpx.Response(422), ok])
+    provider = InstallationTokenProvider(app_settings, fake.client(), clock=clock, sleep=no_sleep)
     with pytest.raises(GitHubAuthError):
         provider.get(INSTALLATION, REPO)
     assert provider.get(INSTALLATION, REPO).token == TOKEN
@@ -277,9 +303,12 @@ def test_network_error_raises_auth_error(app_settings, clock: Clock) -> None:
         raise httpx.ConnectError("connection refused", request=request)
 
     http = httpx.Client(transport=httpx.MockTransport(fail))
-    provider = InstallationTokenProvider(app_settings, http, clock=clock)
-    with pytest.raises(GitHubAuthError, match="ConnectError"):
+    provider = InstallationTokenProvider(app_settings, http, clock=clock, sleep=no_sleep)
+    with pytest.raises(GitHubAuthError) as info:
         provider.get(INSTALLATION, REPO)
+    assert info.value.status is None
+    assert isinstance(info.value.__cause__, GitHubUnavailable)
+    assert "ConnectError" in str(info.value.__cause__)
 
 
 # ---------------------------------------------------------------------------
@@ -301,7 +330,7 @@ def test_logs_never_contain_token_jwt_or_key(
         return responses.pop(0)
 
     http = httpx.Client(transport=httpx.MockTransport(handler))
-    provider = InstallationTokenProvider(app_settings, http, clock=clock)
+    provider = InstallationTokenProvider(app_settings, http, clock=clock, sleep=no_sleep)
     # Attached directly: the `avivops` logger doesn't propagate once configure_logging ran.
     logger = logging.getLogger("avivops")
     with caplog.at_level(logging.DEBUG, logger="avivops"):

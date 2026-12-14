@@ -16,28 +16,33 @@ Never logged or put in an error message: the JWT, a token, the private key. Toke
 hide their value in `repr`. GitHub's token format changes over time (a longer format is being
 rolled out since April 2026), so nothing here assumes a token's length or prefix.
 
-Retries come with the shared request layer (M3.3a); this module makes a single attempt.
+The token request goes through the shared transport (`github_http.send`, M3.3a), so it gets
+the same retries and rate-limit handling as every other call. Any failure becomes a
+`GitHubAuthError` (a `GitHubError`), with the transport's error as its cause.
 """
 
 from __future__ import annotations
 
+import random
 import threading
 import time
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
 import httpx
 import jwt
 
+from avivops.github_http import (
+    GITHUB_API_URL,
+    Clock,
+    GitHubError,
+    Random,
+    Sleep,
+    github_headers,
+    send,
+)
 from avivops.logging import get_logger
 from avivops.settings import GitHubAppSettings
-
-GITHUB_API_URL = "https://api.github.com"
-# The current REST API version (docs.github.com, "API versions"). Without the header GitHub
-# answers with the older 2022-11-28.
-GITHUB_API_VERSION = "2026-03-10"
-USER_AGENT = "AvivOps"
 
 # The JWT: `iat` in the past absorbs a clock that runs ahead of GitHub's; `exp` stays under
 # GitHub's 10-minute maximum for the same reason.
@@ -49,22 +54,8 @@ TOKEN_REFRESH_MARGIN_S = 5 * 60
 log = get_logger("github_auth")
 
 
-class GitHubAuthError(Exception):
+class GitHubAuthError(GitHubError):
     """An installation token couldn't be obtained. Carries no token, JWT or response body."""
-
-    def __init__(self, message: str, *, status: int | None = None, request_id: str | None = None):
-        super().__init__(message)
-        self.status = status
-        self.request_id = request_id
-
-
-def github_headers() -> dict[str, str]:
-    """The headers every GitHub REST call sends (authorization is added per call)."""
-    return {
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": GITHUB_API_VERSION,
-        "User-Agent": USER_AGENT,
-    }
 
 
 def make_app_jwt(app: GitHubAppSettings, now: float) -> str:
@@ -97,11 +88,15 @@ class InstallationTokenProvider:
         app: GitHubAppSettings,
         http: httpx.Client,
         *,
-        clock: Callable[[], float] = time.time,
+        clock: Clock = time.time,
+        sleep: Sleep = time.sleep,
+        rng: Random = random.random,
     ) -> None:
         self._app = app
         self._http = http
         self._clock = clock
+        self._sleep = sleep
+        self._rng = rng
         self._lock = threading.Lock()
         self._cache: dict[tuple[int, int], InstallationToken] = {}
 
@@ -128,11 +123,30 @@ class InstallationTokenProvider:
         headers["Authorization"] = f"Bearer {make_app_jwt(self._app, self._clock())}"
         fields = {"installation_id": installation_id, "repo_id": repository_id}
         try:
-            response = self._http.post(url, headers=headers, json={"repository_ids": [repository_id]})
-        except httpx.HTTPError as exc:
-            # The exception names the URL, never the request headers.
-            log.warning("installation token request failed", extra={**fields, "reason": type(exc).__name__})
-            raise GitHubAuthError(f"installation token request failed: {type(exc).__name__}") from exc
+            response = send(
+                self._http,
+                "POST",
+                url,
+                headers=headers,
+                json={"repository_ids": [repository_id]},
+                idempotent=True,  # a repeated request just mints another token
+                sleep=self._sleep,
+                clock=self._clock,
+                rng=self._rng,
+            )
+        except GitHubError as exc:
+            log.warning(
+                "installation token request rejected",
+                extra={**fields, "status": exc.status, "github_request_id": exc.request_id},
+            )
+            detail = f"HTTP {exc.status}" if exc.status else type(exc).__name__
+            raise GitHubAuthError(
+                f"installation token request failed: {detail}",
+                method="POST",
+                path=exc.path,
+                status=exc.status,
+                request_id=exc.request_id,
+            ) from exc
 
         request_id = response.headers.get("x-github-request-id")
         if response.status_code != 201:

@@ -38,6 +38,11 @@ LOG_FIELDS = (
     "repo_id",
     "github_request_id",
     "expires_at",
+    "method",
+    "path",
+    "attempt",
+    "wait_s",
+    "duration_ms",
 )
 
 _HANDLER_MARK = "_avivops_json_handler"
