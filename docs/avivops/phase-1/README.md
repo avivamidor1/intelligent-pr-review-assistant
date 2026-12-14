@@ -14,7 +14,7 @@
 | [07-m3-plan.md](07-m3-plan.md) | The M3 plan (Step B): GitHub App auth, GitHub client, dry-run |
 | [08-m4-plan.md](08-m4-plan.md) | The M4 plan (Step B), implementation notes and local E2E results: review pipeline |
 | [09-m5-plan.md](09-m5-plan.md) | The M5 plan (Step B), container checks and the container E2E results: containerisation |
-| [10-m6-plan.md](10-m6-plan.md) | The M6 plan (Step B): GCP foundation & first GKE deploy |
+| [10-m6-plan.md](10-m6-plan.md) | The M6 plan (Step B), the deploy verification and the limitations carried forward: GCP foundation & first GKE deploy |
 
 ---
 
@@ -75,7 +75,8 @@ Only the first two block anything; the rest have a default.
 - ✅ **M3 done** ([07-m3-plan.md](07-m3-plan.md)): GitHub App settings and auth (client-ID JWT, installation tokens scoped to one repository, cached; M3.2), the shared GitHub transport with retries, rate limits and typed errors (M3.3a), the endpoints the review job needs (M3.3b) and a dry-run command, run successfully against the test repository (M3.4). New runtime dependency: `PyJWT[crypto]`. 537 offline tests pass. External items G1, G2, G4–G7 done.
 - ✅ **M4 done** ([08-m4-plan.md](08-m4-plan.md)): the worker queue (bounded, per-PR coalescing, one job per PR, superseded flag, graceful drain; M4.1), the review job (GitHub → adapter → engine → renderer → one PR comment, updated in place; failures mapped per §8; M4.2), the service wiring (App settings and Anthropic key loaded at startup, fail fast) with integration tests (M4.3), and a local end-to-end run through smee.io on `avivamidor1/avivops-sandbox` PR #2 (M4.4). No new dependencies. 626 offline tests pass. External items G3 and G11 done; GitHub confirmed to fill `performed_via_github_app.client_id` on our comments.
 - ✅ **M5 done** ([09-m5-plan.md](09-m5-plan.md)): the `python -m avivops` entrypoint reading `PORT` (default 8080; M5.1), an allowlist `.dockerignore` (M5.2), a two-stage `Dockerfile` with uv (`uv sync --frozen --no-dev --no-editable`, `python:3.12-slim-trixie`, non-root UID 10001, only the venv in the runtime; M5.3), offline container checks and a secrets audit (read-only FS without tmpfs, graceful SIGTERM drain, no secrets in history/config/filesystem, 375 MB arm64 / 353 MB amd64, amd64 build verified; M5.4), and the M4 smoke test repeated against the container through smee on `avivamidor1/avivops-sandbox` PR #3 (M5.5). No new dependencies. 645 offline tests pass.
-- Next: **M6**, GCP foundation & first GKE deploy (needs Step B planning; external GCP setup C1–C5 first).
+- ✅ **M6 done** ([10-m6-plan.md](10-m6-plan.md)): secrets read from files (`*_FILE`, M6.1) and Uvicorn logs as JSON (M6.2); GCP foundation, Artifact Registry, the Autopilot cluster `avivops` in `us-central1` with the Secret Manager add-on, three secrets with per-secret IAM for the pod's KSA (M6.3, M6.5–M6.7, done by you); `deploy/k8s/` manifests with offline policy tests (M6.4); deployed and verified through `kubectl port-forward` and Cloud Logging, including a restart drain and one live review from the cluster on sandbox PR #4 (M6.8). New dev dependency: `pyyaml` (already locked). 690 offline tests pass. External items C1–C7 done.
+- Next: **M7**, domain, Ingress & HTTPS (needs Step B planning; external items C8 and the DNS record first).
 - In parallel, at your own pace: D2 (confirm who hosts DNS for `avivops.com`).
 
 ## Git and session workflow (from M2 on, decided 2026-12-14)

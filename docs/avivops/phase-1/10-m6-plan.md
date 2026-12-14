@@ -1,6 +1,6 @@
 # 10 — M6 plan (Step B): GCP foundation & first GKE deploy
 
-> Written 2026-12-14 · **Status: approved 2026-12-14, with decisions 1–10 as proposed (M6.8b included). You confirmed no other Autopilot or zonal cluster is on the billing account, so the GKE free tier covers the cluster fee.**
+> Written 2026-12-14 · **Status: done 2026-12-14** (M6.0–M6.9; results and limitations under "Implementation notes"). Approved 2026-12-14, with decisions 1–10 as proposed (M6.8b included). You confirmed no other Autopilot or zonal cluster is on the billing account, so the GKE free tier covers the cluster fee.
 > Branch: `avivops/m6-gke-deploy` (from `main` at `a4b5cf1`).
 
 ## Goal
@@ -171,3 +171,20 @@ You applied `kubectl apply -f deploy/k8s/`; the rollout completed. My checks wer
 - Resources: right after the review, `kubectl top` showed 3m CPU and 116Mi, far below the 1Gi request. 0 restarts.
 - Small finding: the access line shows GitHub's IP (`140.82.115.80`) rather than `127.0.0.1`. smee-client forwards `X-Forwarded-For`, and Uvicorn trusts proxy headers from localhost (the port-forward source). This is harmless here. Revisit with M7's load balancer.
 - The PR was closed unmerged and its branch deleted. Estimated cost of the review: about $0.01.
+
+### M6.9: docs and limitations carried forward (2026-12-14)
+Docs updated: phase README status, roadmap M6 (✅, as built), checklist C1–C7 (done) and the secrets summary, architecture D7, D9 and §5. All acceptance criteria above are met. The deviations from the plan text are recorded above: numeric file prefixes, image tag = the M6.4 commit, and the `--dry-run=server` check moved to M6.6. 690 offline tests pass; `ruff check src/avivops tests/avivops` is clean.
+
+Carried into M7 and later:
+- **Webhook URL:** the GitHub App still points at smee. M7 moves it to `https://api.avivops.com/webhooks/github`; until then, a live review needs `port-forward` + `smee-client` (M6.8b).
+- **Readiness during the drain:** `/healthz` keeps returning 200 while the service drains after SIGTERM (§8). That's harmless with port-forward. Review it in M7, when a load balancer sends traffic by readiness.
+- **Forwarded client IP:** Uvicorn trusts `X-Forwarded-For` from `127.0.0.1` (its default), which is why the M6.8b access line showed GitHub's IP. Behind the M7 load balancer, decide which proxy headers to trust (`--forwarded-allow-ips`) so the logged client IP is the real one.
+- **Secret files are `0644 root:root`** (the add-on ignores `fsGroup`). Acceptable with one non-root process per container; revisit if a sidecar is ever added.
+- **Exit code after SIGTERM** (`-15`, M6.2) isn't visible in GKE once the pod is deleted; the drain itself is verified (`dropped: 0`).
+- **Library warnings** written straight to stderr (not through `logging`) would still arrive as plain-text ERROR entries. None were seen in M6; M10's log-based alerts should filter on `jsonPayload`.
+- **Image tag** is set by hand in `30-deployment.yaml`; M8 builds, pushes and runs `kubectl set image` (and pins base images by digest).
+- **Allowlist** holds one account ID; add your partner's when they install the App (`AVIVOPS_ALLOWED_ACCOUNT_IDS` in `30-deployment.yaml`).
+- **Resources:** 250m/1Gi; measured 3m CPU / 116–127 MiB idle and right after a review. Tuning (likely a lower memory request) belongs to M10.
+- **Local kubectl 1.34** against a 1.36 server is outside the supported skew; install a current kubectl (`gcloud components install kubectl` or Homebrew) before M7.
+- **Cost:** about $0.016/h while the pod runs (≈ $11.7/month); the cluster fee is covered by the free tier. M7 adds a load-balancer forwarding rule and a static IP that bill even when the pod is scaled to 0. The ₪70/month budget will likely be too tight then, so consider raising it to about ₪150 before M7.
+- **Pausing:** the workload may be scaled to 0 when not in use (`deploy/k8s/README.md`, "Pause and resume"); scale it back to 1 before any test.
