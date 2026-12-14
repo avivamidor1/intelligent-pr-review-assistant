@@ -63,7 +63,15 @@ Only the first two block anything; the rest have a default.
 | Q4 | ~~Accept assumptions 1–6?~~ **Approved**, with assumption 2 amended (partner + allowlist). | M2–M4 | — |
 | Q5 | ~~Repository-context strategy (D6)~~ **Decided: Option B.** M1.6 (paid comparison) **skipped**; M1 stays fully offline. | M1 | — |
 
-## Current status (2026-12-13)
+## Current status (2026-12-14)
 - ✅ **M0 done:** baseline restored (158 tests pass), `.DS_Store` ignored, PLAN.md §16 addendum, `ruff` in the dev group.
 - ✅ **M1 done** ([05-m1-plan.md](05-m1-plan.md)): the project context is a per-review input (M1.1), a generic default context (M1.2), the repository-context builder (M1.3), the GitHub PR adapter (M1.4) and the PR comment renderer (M1.5), all offline and tested. M1.6 skipped. Next: **M2**, the service skeleton and webhook receiver (needs Step B planning).
 - In parallel, at your own pace: external checklist items G1–G7 and G11 (test repo, GitHub App, allowlist IDs), and D2 (confirm who hosts DNS for `avivops.com`).
+
+## Git and session workflow (from M2 on, decided 2026-12-14)
+- **One branch per milestone**, cut from an up-to-date `main` (e.g. `avivops/m2-webhook-service`).
+- **One commit per subtask** (M2.1, M2.2, …), each with all tests passing.
+- **One PR per milestone**, opened when the milestone is done and its docs are updated. You merge it and pull `main` locally; Claude never merges.
+- **One session per milestone:** each milestone starts in a new Claude session. The previous session ends with a short prompt to paste into it.
+- The Step B (milestone plan) and Step C (subtask) approvals still apply inside each milestone.
+- M0–M1 shipped together on `avivops/phase-1`, before this rule.
