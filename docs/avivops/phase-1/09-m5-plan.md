@@ -86,3 +86,36 @@ Pushing to Artifact Registry and Kubernetes manifests (M6: `securityContext`, se
 - **Read-only FS surprises:** a dependency writing a cache under `$HOME` or `/tmp` (decision 8).
 - **Architecture:** the Mac builds arm64; GKE Autopilot defaults to amd64. M5.4 builds amd64 once (via emulation, slower); M6/M8 build with `--platform linux/amd64`.
 - **Image size:** LangChain/LangGraph + `cryptography` + `regex` on a slim base; I expect roughly 300–400 MB uncompressed, to be measured.
+
+---
+
+## Offline container checks (M5.4 — 2026-12-14)
+
+Image `avivops:dev` built from `14d2c4f` on the Mac (arm64). Run with `--read-only --cap-drop ALL --security-opt no-new-privileges`, a throwaway 2048-bit RSA key (`chmod 600`, generated in a scratch directory, bind-mounted read-only at `/run/secrets/avivops/github-app.pem`) and dummy values. No GitHub or Anthropic call was made.
+
+| Check | Result |
+|---|---|
+| User | `uid=10001 gid=10001`; image `User` = `10001:10001` ✅ |
+| Read-only root FS | writes to `/app` and `/tmp` fail (`Read-only file system`); the service starts and serves without any tmpfs (decision 8: none needed) ✅ |
+| Startup | `worker queue started` (2 workers), `service starting`, Uvicorn on `0.0.0.0:8080` ✅ |
+| `GET /healthz` | 200 `{"status":"ok"}` ✅ |
+| Unsigned `POST /webhooks/github` | 401, logged `missing_signature` ✅ |
+| `docker stop -t 100` | SIGTERM reached Uvicorn (PID 1): `service stopping` → `worker queue stopped`, `dropped: 0` → exit 0, in ~1 s ✅ |
+| Missing `AVIVOPS_WEBHOOK_SECRET` / `ANTHROPIC_API_KEY` | startup fails naming the variable, exit code 3 (Uvicorn's startup-failure code) ✅ |
+| `PORT=99999` | `avivops: PORT must be a whole number from 1 to 65535`, exit 2 ✅ |
+| Package data | `default_project_context.md` and `project_context.md` present in `site-packages/agent_workflow/` (non-editable install keeps them) ✅ |
+| Runtime contents | `/app` holds only `.venv` (131 MB); no `src/`, no `uv`, no dev group (`langfuse`, `pytest` absent) ✅ |
+| Key-file permissions (risk) | the `600` key bind-mounted from macOS was readable by UID 10001 under Docker Desktop; on GKE the secret volume's mode is set in M6 ✅ |
+| Container environment | names only: the five configured variables, the image's own (`PATH`, `PORT`, `PYTHON*`, `LANG`, `GPG_KEY`); no `JEV_API_KEY`, no `LANGFUSE_*` ✅ |
+
+**Secrets audit**
+
+- `docker history --no-trunc`: only base-image steps, the user creation, the venv copy, `ENV PATH/PYTHONDONTWRITEBYTECODE/PYTHONUNBUFFERED/PORT`, `USER`, `EXPOSE`, `CMD`; nothing secret-shaped. `GPG_KEY` is the official Python image's public release-signing key fingerprint.
+- `docker image inspect`: `Env` as above, `User` `10001:10001`, labels title/description/source only.
+- Image filesystem (`docker export`): no `.env*` or `*.key` file; every `*.pem` is a public CA certificate (`/etc/ssl/certs`, `certifi/cacert.pem`); the only `PRIVATE KEY` header string is a constant in `cryptography`'s SSH key parser; no `sk-ant-…`/`ghs_…`/`ghp_…` token pattern. The real values from the local `.env` (webhook secret, Anthropic key, Langfuse secret key) and a line of the real App private key were searched for in the whole filesystem without printing them: **0 files** each.
+
+**Size:** `avivops:dev` 375 MB on disk (75 MB compressed); `linux/amd64` 353 MB.
+
+**amd64:** `docker buildx build --platform linux/amd64` succeeds (17 s, with the dependency layer cached); under emulation the image imports the service as UID 10001 on `x86_64` with the context files present.
+
+Observed, not changed: Uvicorn's own lines (`INFO: Started server process`, access log, the startup traceback) are plain text, not JSON; the service's own logs are JSON. The startup traceback shows file/line frames and the `SettingsError` message, which names variables only. JSON formatting for Uvicorn's lines stays out of scope (M6/M10).
