@@ -119,3 +119,36 @@ Image `avivops:dev` built from `14d2c4f` on the Mac (arm64). Run with `--read-on
 **amd64:** `docker buildx build --platform linux/amd64` succeeds (17 s, with the dependency layer cached); under emulation the image imports the service as UID 10001 on `x86_64` with the context files present.
 
 Observed, not changed: Uvicorn's own lines (`INFO: Started server process`, access log, the startup traceback) are plain text, not JSON; the service's own logs are JSON. The startup traceback shows file/line frames and the `SettingsError` message, which names variables only. JSON formatting for Uvicorn's lines stays out of scope (M6/M10).
+
+---
+
+## Live container E2E (M5.5 — 2026-12-14)
+
+Container `avivops:dev` (built from `14d2c4f`) on `127.0.0.1:8080`, with `--read-only --cap-drop ALL --security-opt no-new-privileges`; configuration passed by name only (`AVIVOPS_WEBHOOK_SECRET`, `AVIVOPS_ALLOWED_ACCOUNT_IDS`, `AVIVOPS_GITHUB_APP_CLIENT_ID`, `ANTHROPIC_API_KEY`), the real App key bind-mounted read-only at `/run/secrets/avivops/github-app.pem`. The container's environment held no `JEV_API_KEY` or `LANGFUSE_*` (names checked). Webhooks forwarded by your `smee-client` to `http://127.0.0.1:8080/webhooks/github`. Test PR: [avivamidor1/avivops-sandbox#3](https://github.com/avivamidor1/avivops-sandbox/pull/3), one docs file (`docs/m5-container-note.md`), branch `m5-container-e2e`.
+
+Command used (from the repository root; `.env` is loaded into a subshell, never passed as a file):
+
+```bash
+bash -c '
+set -a; . ./.env; set +a
+KEY="${AVIVOPS_GITHUB_APP_PRIVATE_KEY_PATH/#\~/$HOME}"
+docker run -d --name avivops-m5-e2e --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -p 127.0.0.1:8080:8080 \
+  -v "$KEY":/run/secrets/avivops/github-app.pem:ro \
+  -e AVIVOPS_GITHUB_APP_PRIVATE_KEY_PATH=/run/secrets/avivops/github-app.pem \
+  -e AVIVOPS_WEBHOOK_SECRET -e AVIVOPS_ALLOWED_ACCOUNT_IDS -e AVIVOPS_GITHUB_APP_CLIENT_ID \
+  -e ANTHROPIC_API_KEY \
+  avivops:dev'
+```
+
+| Step | What happened | Result |
+|---|---|---|
+| a | PR opened (`73c3155`) | installation token created; `full`, risk low, 9.5 s; one comment by `avivops-review-bot[bot]`, marker `sha=73c3155…` ✅ |
+| b | One push (`f50e8b8`) | `full`, risk low, 7.6 s; the **same** comment (same ID) updated, marker = new SHA ✅ |
+| c | Close + reopen (same commit) | `closed` → `ignored: unsupported_action`; `reopened` → `skipped: already_reviewed`, 0.85 s, no LLM call; still one comment ✅ |
+| d | PR closed; `docker stop -t 100` | `closed` ignored; `service stopping` → `worker queue stopped`, `dropped: 0`; exit 0 in ~1 s ✅ |
+
+- **Context provenance** in the comment: "AGENTS.md, file tree, README.md. No core paths are defined" (from the base commit), as in M4.4.
+- **Cost:** two simple-path engine runs (M4.4 measured ~$0.008 per run).
+- **Logs:** no WARNING or ERROR lines. The full container log was searched for the PR's file text, `ghs_`/`ghu_`, `BEGIN RSA`, `PRIVATE KEY`, `sk-ant`, `Bearer`, and for the real webhook secret and Anthropic key values (without printing them): **0 matches** each.
+- The sandbox branch `m5-container-e2e` is left in place, PR #3 closed (as with M4's `m4-e2e`).
