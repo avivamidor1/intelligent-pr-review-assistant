@@ -52,6 +52,12 @@ spec:
               value: "244378688"
             - name: AVIVOPS_LOG_LEVEL
               value: "INFO"
+            # Uvicorn's trusted proxies (M7, decision 3): the Google Front End ranges the load
+            # balancer connects from, and the LB's own IP (avivops-ip), which it appends last to
+            # X-Forwarded-For. Uvicorn then logs the rightmost untrusted entry: the real client,
+            # even if the client sent a forged header. Never "*" (that takes the leftmost entry).
+            - name: FORWARDED_ALLOW_IPS
+              value: "35.191.0.0/16,130.211.0.0/22,34.117.122.90"
             # Files from the Secret Manager volume (M6.1).
             - name: AVIVOPS_WEBHOOK_SECRET_FILE
               value: /run/secrets/avivops/webhook-secret

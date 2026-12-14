@@ -177,7 +177,7 @@ Docs updated: phase README status, roadmap M6 (✅, as built), checklist C1–C7
 
 Carried into M7 and later:
 - **Webhook URL:** the GitHub App still points at smee. M7 moves it to `https://api.avivops.com/webhooks/github`; until then, a live review needs `port-forward` + `smee-client` (M6.8b).
-- **Readiness during the drain:** `/healthz` keeps returning 200 while the service drains after SIGTERM (§8). That's harmless with port-forward. Review it in M7, when a load balancer sends traffic by readiness.
+- **Readiness during the drain:** `/healthz` keeps returning 200 while the service drains after SIGTERM (§8). That's harmless with port-forward. Review it in M7, when a load balancer sends traffic by readiness. *Corrected in M7.3:* this was wrong. Uvicorn closes its socket before the drain, so `/healthz` is refused during it ([11-m7-plan.md](11-m7-plan.md)).
 - **Forwarded client IP:** Uvicorn trusts `X-Forwarded-For` from `127.0.0.1` (its default), which is why the M6.8b access line showed GitHub's IP. Behind the M7 load balancer, decide which proxy headers to trust (`--forwarded-allow-ips`) so the logged client IP is the real one.
 - **Secret files are `0644 root:root`** (the add-on ignores `fsGroup`). Acceptable with one non-root process per container; revisit if a sidecar is ever added.
 - **Exit code after SIGTERM** (`-15`, M6.2) isn't visible in GKE once the pod is deleted; the drain itself is verified (`dropped: 0`).

@@ -15,6 +15,7 @@
 | [08-m4-plan.md](08-m4-plan.md) | The M4 plan (Step B), implementation notes and local E2E results: review pipeline |
 | [09-m5-plan.md](09-m5-plan.md) | The M5 plan (Step B), container checks and the container E2E results: containerisation |
 | [10-m6-plan.md](10-m6-plan.md) | The M6 plan (Step B), the deploy verification and the limitations carried forward: GCP foundation & first GKE deploy |
+| [11-m7-plan.md](11-m7-plan.md) | The M7 plan (Step B), the public-endpoint verification, pause/resume with the load balancer, and the limitations carried forward: domain, Ingress & HTTPS |
 
 ---
 
@@ -63,7 +64,7 @@ Only the first two block anything; the rest have a default.
 | # | Question | Blocks | Default if you don't decide |
 |---|---|---|---|
 | Q1 | ~~The uncommitted `config.py` change: discard it?~~ **Resolved 2026-12-13: discarded; 158 tests pass.** | M0.1 | — |
-| Q2 | ~~Hostname and DNS host?~~ **Decided:** `api.avivops.com` (domain registered via Google Cloud Domains). You confirm where DNS is managed (Cloud DNS or Squarespace) before M7. | M7 | — |
+| Q2 | ~~Hostname and DNS host?~~ **Decided:** `api.avivops.com` (domain registered via Google Cloud Domains). DNS host **confirmed 2026-12-14: Cloud DNS**, zone `avivops-com` in `aviv-517610`. | M7 | — |
 | Q3 | ~~GCP region?~~ **Decided:** `us-central1` (low cost; latency doesn't matter for async webhooks). | M6 | — |
 | Q4 | ~~Accept assumptions 1–6?~~ **Approved**, with assumption 2 amended (partner + allowlist). | M2–M4 | — |
 | Q5 | ~~Repository-context strategy (D6)~~ **Decided: Option B.** M1.6 (paid comparison) **skipped**; M1 stays fully offline. | M1 | — |
@@ -76,8 +77,9 @@ Only the first two block anything; the rest have a default.
 - ✅ **M4 done** ([08-m4-plan.md](08-m4-plan.md)): the worker queue (bounded, per-PR coalescing, one job per PR, superseded flag, graceful drain; M4.1), the review job (GitHub → adapter → engine → renderer → one PR comment, updated in place; failures mapped per §8; M4.2), the service wiring (App settings and Anthropic key loaded at startup, fail fast) with integration tests (M4.3), and a local end-to-end run through smee.io on `avivamidor1/avivops-sandbox` PR #2 (M4.4). No new dependencies. 626 offline tests pass. External items G3 and G11 done; GitHub confirmed to fill `performed_via_github_app.client_id` on our comments.
 - ✅ **M5 done** ([09-m5-plan.md](09-m5-plan.md)): the `python -m avivops` entrypoint reading `PORT` (default 8080; M5.1), an allowlist `.dockerignore` (M5.2), a two-stage `Dockerfile` with uv (`uv sync --frozen --no-dev --no-editable`, `python:3.12-slim-trixie`, non-root UID 10001, only the venv in the runtime; M5.3), offline container checks and a secrets audit (read-only FS without tmpfs, graceful SIGTERM drain, no secrets in history/config/filesystem, 375 MB arm64 / 353 MB amd64, amd64 build verified; M5.4), and the M4 smoke test repeated against the container through smee on `avivamidor1/avivops-sandbox` PR #3 (M5.5). No new dependencies. 645 offline tests pass.
 - ✅ **M6 done** ([10-m6-plan.md](10-m6-plan.md)): secrets read from files (`*_FILE`, M6.1) and Uvicorn logs as JSON (M6.2); GCP foundation, Artifact Registry, the Autopilot cluster `avivops` in `us-central1` with the Secret Manager add-on, three secrets with per-secret IAM for the pod's KSA (M6.3, M6.5–M6.7, done by you); `deploy/k8s/` manifests with offline policy tests (M6.4); deployed and verified through `kubectl port-forward` and Cloud Logging, including a restart drain and one live review from the cluster on sandbox PR #4 (M6.8). New dev dependency: `pyyaml` (already locked). 690 offline tests pass. External items C1–C7 done.
-- Next: **M7**, domain, Ingress & HTTPS (needs Step B planning; external items C8 and the DNS record first).
-- In parallel, at your own pace: D2 (confirm who hosts DNS for `avivops.com`).
+- ✅ **M7 done** ([11-m7-plan.md](11-m7-plan.md)): global static IP `avivops-ip` (`34.117.122.90`) and the A record `api.avivops.com` in Cloud DNS (M7.1–M7.2, done by you); a BackendConfig health check on `/healthz`, a `ManagedCertificate`, a FrontendConfig 308 redirect, a GKE Ingress for that one host, and `FORWARDED_ALLOW_IPS` for the Google Front Ends (M7.3); live and verified with a Google Trust Services certificate, including a pause/resume cycle that deletes only the Ingress (M7.4); the GitHub App webhook moved from smee to `https://api.avivops.com/webhooks/github`, with one live review on sandbox PR #5 (M7.5). No code or dependency changes. 697 offline tests pass. External items C8, D2, D4, D5, G4b and G10 done.
+- **Workload paused by default** (cost control): the Ingress is deleted and the pod is at 0 when you're not testing; resume takes ~5½ min (`deploy/k8s/README.md`).
+- Next: **M8**, CI/CD with GitHub Actions (needs Step B planning; external item C9 first).
 
 ## Git and session workflow (from M2 on, decided 2026-12-14)
 - **One branch per milestone**, cut from an up-to-date `main` (e.g. `avivops/m2-webhook-service`).

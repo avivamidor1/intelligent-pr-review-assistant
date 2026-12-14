@@ -1,8 +1,12 @@
-"""AvivOps M6.4: policy checks on the Kubernetes manifests in deploy/k8s/. Offline.
+"""AvivOps M6.4 and M7.3: policy checks on the Kubernetes manifests in deploy/k8s/. Offline.
 
 docs/avivops/phase-1/10-m6-plan.md ("The manifests") and architecture D3, D7, D9, D13, §7:
 one replica that's never doubled, a non-root read-only container, probes on /healthz,
 a grace period above the drain, and secrets only as files from Secret Manager, never in YAML.
+
+docs/avivops/phase-1/11-m7-plan.md ("The manifests (M7.3)") and architecture D8: the Ingress on
+the reserved IP with the managed certificate for one host, the HTTP→HTTPS redirect, the LB
+health check on the probes' path and port, and trusted proxy headers without "*".
 """
 
 from __future__ import annotations
@@ -21,6 +25,10 @@ NAMESPACE = "avivops"
 SECRETS_DIR = "/run/secrets/avivops"
 REGISTRY = "us-central1-docker.pkg.dev/aviv-517610/avivops/avivops"
 SECRET_NAMES = {"github-webhook-secret", "github-app-private-key", "anthropic-api-key"}
+HOST = "api.avivops.com"
+STATIC_IP_NAME = "avivops-ip"
+STATIC_IP = "34.117.122.90"
+GFE_RANGES = {"35.191.0.0/16", "130.211.0.0/22"}  # Google Front Ends → backends (M7 plan)
 
 # Variables that must never be set in the pod spec: secret values (the *_FILE forms are used
 # instead) and the optional services that stay off in production (D13).
@@ -70,7 +78,11 @@ def test_the_expected_objects_exist_in_apply_order() -> None:
         ("10-serviceaccount.yaml", "ServiceAccount"),
         ("20-secretproviderclass.yaml", "SecretProviderClass"),
         ("30-deployment.yaml", "Deployment"),
+        ("35-backendconfig.yaml", "BackendConfig"),
         ("40-service.yaml", "Service"),
+        ("50-managedcertificate.yaml", "ManagedCertificate"),
+        ("51-frontendconfig.yaml", "FrontendConfig"),
+        ("60-ingress.yaml", "Ingress"),
     ]
 
 
@@ -202,3 +214,70 @@ def test_service_targets_the_pod_port() -> None:
     assert service["spec"]["ports"] == [{"name": "http", "port": 80, "targetPort": "http"}]
     template_labels = _one("Deployment")["spec"]["template"]["metadata"]["labels"]
     assert service["spec"]["selector"].items() <= template_labels.items()
+
+
+# --- M7.3: Ingress, certificate, redirect, health check, proxy headers -------------------------
+
+
+def test_service_uses_negs_and_the_backend_config() -> None:
+    annotations = _one("Service")["metadata"]["annotations"]
+    # Exactly the string GKE itself sets (M7.3): Google says not to change it once applied.
+    assert annotations["cloud.google.com/neg"] == '{"ingress":true}'
+    assert yaml.safe_load(annotations["cloud.google.com/backend-config"]) == {
+        "default": _one("BackendConfig")["metadata"]["name"]
+    }
+
+
+def test_lb_health_check_matches_the_readiness_probe(container: dict[str, Any]) -> None:
+    check = _one("BackendConfig")["spec"]["healthCheck"]
+    assert check["type"] == "HTTP"
+    assert check["requestPath"] == container["readinessProbe"]["httpGet"]["path"]
+    assert check["port"] == container["ports"][0]["containerPort"]  # NEGs: the pod's port
+    assert check["timeoutSec"] <= check["checkIntervalSec"]
+
+
+def test_ingress_is_gce_on_the_reserved_ip_with_cert_and_redirect() -> None:
+    ingress = _one("Ingress")
+    annotations = ingress["metadata"]["annotations"]
+    assert annotations["kubernetes.io/ingress.class"] == "gce"
+    assert "ingressClassName" not in ingress["spec"]  # not supported with managed certs
+    assert annotations["kubernetes.io/ingress.global-static-ip-name"] == STATIC_IP_NAME
+    assert annotations["networking.gke.io/managed-certificates"] == (
+        _one("ManagedCertificate")["metadata"]["name"]
+    )
+    assert annotations["networking.gke.io/v1beta1.FrontendConfig"] == (
+        _one("FrontendConfig")["metadata"]["name"]
+    )
+    # The redirect needs HTTP on, and a managed certificate can't start with HTTP off.
+    assert "kubernetes.io/ingress.allow-http" not in annotations
+
+
+def test_ingress_routes_only_the_public_host_to_the_service() -> None:
+    spec = _one("Ingress")["spec"]
+    assert "defaultBackend" not in spec  # other hosts and the bare IP get GKE's 404
+    assert "tls" not in spec  # the certificate comes from the ManagedCertificate
+    (rule,) = spec["rules"]
+    assert rule["host"] == HOST
+    (path,) = rule["http"]["paths"]
+    assert (path["path"], path["pathType"]) == ("/", "Prefix")
+    service = _one("Service")
+    backend = path["backend"]["service"]
+    assert backend["name"] == service["metadata"]["name"]
+    # The BackendConfig only applies to a Service port the Ingress references.
+    assert backend["port"]["name"] in {port["name"] for port in service["spec"]["ports"]}
+
+
+def test_certificate_covers_exactly_the_public_host() -> None:
+    assert _one("ManagedCertificate")["spec"]["domains"] == [HOST]
+
+
+def test_http_redirects_to_https_keeping_the_method() -> None:
+    redirect = _one("FrontendConfig")["spec"]["redirectToHttps"]
+    assert redirect == {"enabled": True, "responseCodeName": "PERMANENT_REDIRECT"}
+
+
+def test_trusted_proxies_are_google_front_ends_and_our_lb_only(env: dict[str, Any]) -> None:
+    trusted = [part.strip() for part in env["FORWARDED_ALLOW_IPS"]["value"].split(",")]
+    assert "*" not in trusted  # "*" makes Uvicorn take the leftmost, forgeable entry
+    assert set(trusted) == GFE_RANGES | {STATIC_IP}
+    assert len(trusted) == len(set(trusted))

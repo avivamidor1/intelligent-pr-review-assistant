@@ -34,7 +34,7 @@ flowchart LR
 | M4 | Review pipeline + local end-to-end | ✅ ([08-m4-plan.md](08-m4-plan.md)) | smee.io channel, Anthropic key |
 | M5 | Containerisation | ✅ ([09-m5-plan.md](09-m5-plan.md)) | Docker (installed) |
 | M6 | GCP foundation & first GKE deploy | ✅ ([10-m6-plan.md](10-m6-plan.md)) | gcloud, APIs, cluster, Artifact Registry, Secret Manager |
-| M7 | Domain, Ingress & HTTPS | ⬜ | DNS record at your DNS provider |
+| M7 | Domain, Ingress & HTTPS | ✅ ([11-m7-plan.md](11-m7-plan.md)) | DNS record in Cloud DNS, static IP |
 | M8 | CI/CD with GitHub Actions | ⬜ | Workload Identity Federation |
 | M9 | E2E tests | ⬜ | Test-repo token as Actions secret |
 | M10 | Operational readiness & Phase 2 backlog | ⬜ | Budget alert, alerting channel |
@@ -170,10 +170,13 @@ M1 and M2 are independent and can be done in either order. M5 (Dockerfile) techn
 - **Objective:** `https://api.avivops.com/healthz` works publicly with a valid certificate, and GitHub delivers webhooks to it.
 - **Why:** GitHub needs a public HTTPS URL.
 - **Tasks:**
-  - **M7.1** *(you, guided)* Reserve a global static IP.
-  - **M7.2** *(you)* Create the DNS A record → static IP at your DNS provider (or in Cloud DNS if you choose to host the zone there).
-  - **M7.3** Ingress + `ManagedCertificate` (+ `FrontendConfig` HTTP→HTTPS redirect, `BackendConfig` health check on `/healthz`); wait for certificate `Active`.
-  - **M7.4** *(you)* Change the GitHub App webhook URL to `https://api.avivops.com/webhooks/github`; send a test delivery; open a PR in the test repo.
+  - ✅ **M7.0** *(done 2026-12-14)* Plan approved, with pause/resume that deletes the Ingress (cost control; budget kept at ₪70).
+  - ✅ **M7.1** *(you, done 2026-12-14)* Reserved the global static IP `avivops-ip` = `34.117.122.90`.
+  - ✅ **M7.2** *(you, done 2026-12-14)* A record `api.avivops.com` → `34.117.122.90` (TTL 300) in the Cloud DNS zone `avivops-com`. No CAA records.
+  - ✅ **M7.3** *(done 2026-12-14)* `35-backendconfig` (LB health check `/healthz` on 8080), `50-managedcertificate`, `51-frontendconfig` (308 redirect), `60-ingress` (`gce` class, one host), Service BackendConfig annotation, `FORWARDED_ALLOW_IPS` (Google Front End ranges + LB IP); 7 new policy tests; server dry run accepted. A local check showed Uvicorn stops listening before the drain, so `/healthz` fails during it (no app change).
+  - ✅ **M7.4** *(done 2026-12-14)* Applied and verified: HTTPS 200 ~11 min after the first apply, valid Google Trust Services certificate, HTTP → 308, backend `HEALTHY`, bare IP → default backend, real client IPs logged. Pause (delete the Ingress, scale to 0) and resume (`kubectl apply`, ~5½ min) verified; the IP and certificate survive.
+  - ✅ **M7.5** *(you, done 2026-12-14)* Webhook URL moved to `https://api.avivops.com/webhooks/github`; redelivery 200; sandbox PR #5 → 202 → review comment (outcome `full`) ~11 s after the PR opened.
+  - ✅ **M7.6** *(done 2026-12-14)* Docs, limitations carried into M8+, PR.
 - **Deliverables:** first cloud-hosted review comment.
 - **Dependencies:** M6, DNS access.
 - **Technologies:** GKE Ingress, Google Cloud Load Balancing, Google-managed certificates, DNS.
