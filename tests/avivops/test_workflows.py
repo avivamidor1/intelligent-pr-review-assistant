@@ -171,3 +171,110 @@ def test_dependabot_updates_docker_and_actions_only() -> None:
         assert update["directory"] == "/" and update["schedule"]["interval"] == "weekly"
     ignored = {rule["dependency-name"]: rule["update-types"] for rule in ecosystems["docker"]["ignore"]}
     assert set(ignored["python"]) == {"version-update:semver-major", "version-update:semver-minor"}
+
+
+# --- M8.5: deploy.yml ---------------------------------------------------------------------------
+
+DEPLOY_PATHS = {
+    "src/**",
+    "pyproject.toml",
+    "uv.lock",
+    "Dockerfile",
+    ".dockerignore",
+    "deploy/**",
+    ".github/workflows/ci.yml",
+    ".github/workflows/deploy.yml",
+}
+
+
+@pytest.fixture(scope="module")
+def deploy() -> dict[str, Any]:
+    return WORKFLOWS["deploy.yml"]
+
+
+def _step(job: dict[str, Any], prefix: str) -> dict[str, Any]:
+    found = [s for s in job["steps"] if s.get("uses", "").startswith(prefix) or s.get("name", "").startswith(prefix)]
+    assert len(found) == 1, prefix
+    return found[0]
+
+
+def test_deploy_runs_on_main_for_image_or_manifest_changes_and_on_demand(deploy: dict[str, Any]) -> None:
+    triggers = _triggers(deploy)
+    assert set(triggers) == {"push", "workflow_dispatch"}
+    assert triggers["push"]["branches"] == ["main"]
+    assert set(triggers["push"]["paths"]) == DEPLOY_PATHS  # a docs-only merge doesn't deploy
+
+
+def test_deploys_never_overlap_or_get_cancelled(deploy: dict[str, Any]) -> None:
+    assert deploy["concurrency"] == {"group": "deploy-production", "cancel-in-progress": False}
+
+
+def test_ci_gates_the_deploy(deploy: dict[str, Any]) -> None:
+    assert deploy["jobs"]["ci"]["uses"] == "./.github/workflows/ci.yml"
+    assert deploy["jobs"]["ci"]["permissions"] == {"contents": "read"}
+    assert deploy["jobs"]["deploy"]["needs"] == "ci"
+
+
+def test_only_the_deploy_job_gets_an_oidc_token_in_production(deploy: dict[str, Any]) -> None:
+    job = deploy["jobs"]["deploy"]
+    assert job["environment"] == "production"  # the WIF condition requires it (M8.4)
+    assert job["permissions"] == {"contents": "read", "id-token": "write"}
+    for name, workflow in WORKFLOWS.items():
+        for job_name, other in workflow["jobs"].items():
+            if (name, job_name) != ("deploy.yml", "deploy"):
+                assert "id-token" not in other.get("permissions", {}), f"{name}: {job_name}"
+
+
+def test_google_access_is_keyless_through_the_deploy_service_account(deploy: dict[str, Any]) -> None:
+    env = deploy["env"]
+    assert env["WIF_PROVIDER"] == (
+        "projects/936912439652/locations/global/workloadIdentityPools/github/providers/github-actions"
+    )
+    assert env["DEPLOY_SA"] == "github-deployer@aviv-517610.iam.gserviceaccount.com"
+    auth = _step(deploy["jobs"]["deploy"], "google-github-actions/auth@")["with"]
+    assert auth["service_account"] == "${{ env.DEPLOY_SA }}"
+    assert auth["workload_identity_provider"] == "${{ env.WIF_PROVIDER }}"
+    assert auth["token_format"] == "access_token"
+    assert "credentials_json" not in auth
+    text = (WORKFLOWS_DIR / "deploy.yml").read_text(encoding="utf-8")
+    assert "secrets." not in text and "ANTHROPIC" not in text
+
+
+def test_the_image_is_ours_and_tagged_with_the_commit(deploy: dict[str, Any]) -> None:
+    manifest = yaml.safe_load((ROOT / "deploy" / "k8s" / "30-deployment.yaml").read_text(encoding="utf-8"))
+    bootstrap = manifest["spec"]["template"]["spec"]["containers"][0]["image"]
+    assert deploy["env"]["IMAGE_REPO"] == bootstrap.rpartition(":")[0]
+    assert _step(deploy["jobs"]["deploy"], "Image name")["run"] == (
+        'echo "ref=${IMAGE_REPO}:${GITHUB_SHA::12}" >>"$GITHUB_OUTPUT"'
+    )
+
+
+def test_the_token_reaches_docker_login_through_stdin_only(deploy: dict[str, Any]) -> None:
+    login = _step(deploy["jobs"]["deploy"], "Log in to Artifact Registry")
+    assert login["env"] == {"ACCESS_TOKEN": "${{ steps.auth.outputs.access_token }}"}
+    assert "--password-stdin" in login["run"] and "${{" not in login["run"]
+
+
+def test_build_smoke_push_then_deploy_in_that_order(deploy: dict[str, Any]) -> None:
+    runs = [s.get("run", "") for s in deploy["jobs"]["deploy"]["steps"]]
+    order = [
+        next(i for i, r in enumerate(runs) if r.startswith(prefix))
+        for prefix in ("docker build --platform linux/amd64", "deploy/smoke-test.sh", "docker push", "deploy/deploy.sh")
+    ]
+    assert order == sorted(order)
+    assert runs[order[-1]] == 'deploy/deploy.sh "$IMAGE"'  # never --dry-run, never kubectl apply directly
+    assert not any("kubectl" in r for r in runs)
+
+
+def test_gke_credentials_target_our_cluster(deploy: dict[str, Any]) -> None:
+    gke = _step(deploy["jobs"]["deploy"], "google-github-actions/get-gke-credentials@")["with"]
+    assert gke == {
+        "cluster_name": "${{ env.CLUSTER }}",
+        "location": "${{ env.REGION }}",
+        "project_id": "${{ env.PROJECT_ID }}",
+    }
+    assert (deploy["env"]["CLUSTER"], deploy["env"]["REGION"], deploy["env"]["PROJECT_ID"]) == (
+        "avivops",
+        "us-central1",
+        "aviv-517610",
+    )
