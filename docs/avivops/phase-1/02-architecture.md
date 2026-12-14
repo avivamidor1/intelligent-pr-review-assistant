@@ -50,7 +50,7 @@ flowchart LR
         LB --> WH
         SM[Secret Manager] -.->|mounted at start| POD
         AR[Artifact Registry] -.->|image| POD
-        LOG[Cloud Logging] 
+        LOG[Cloud Logging]
         POD -.->|stdout JSON| LOG
     end
 

@@ -157,4 +157,3 @@ What was built differs from Part 1 §1.4 in these details, each a deliberate cho
 - **Size:** each field is capped (reasoning 6,000, impact 3,000, focus area 1,000, trace line 500, note 500, provenance 1,000 characters). The trace absorbs the rest, with whole steps only and a "… N more steps not shown" line, so the body stays ≤ 60,000 characters (GitHub's limit is 65,536).
 - **`render_failure`** (architecture §8, fatal error): a short notice with a job reference and never the error text. It uses the same marker, so the next successful review replaces it.
 - **Golden file:** `tests/avivops/fixtures/rendered_sample_review.md` is the sample review exactly as users will see it. Paste it into a comment preview on GitHub to check how it looks.
-
