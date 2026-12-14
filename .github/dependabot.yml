@@ -1,0 +1,28 @@
+# Dependabot (M8.3, docs/avivops/phase-1/12-m8-plan.md decision 11): weekly update PRs for the
+# Dockerfile's base images (tag + digest) and the workflows' pinned actions (SHA + comment).
+# Python dependencies are not here on purpose: they change the engine and stay manual (uv.lock).
+# Each update PR runs CI like any PR; merging it deploys.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "deps(docker)"
+    ignore:
+      # Same Python minor version (3.12): new digests and patch tags only. Moving to 3.13+ is a
+      # deliberate change (requires-python, .python-version, the engine's tests).
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+    # A uv update must also change setup-uv's `version` in ci.yml; a test fails until it does.
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: "deps(actions)"
+    groups:
+      actions:
+        patterns: ["*"]

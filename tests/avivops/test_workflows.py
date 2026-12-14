@@ -133,3 +133,41 @@ def test_smoke_test_is_executable_and_strict() -> None:
     for flag in ("--read-only", "--cap-drop ALL", "--security-opt no-new-privileges", ":/run/secrets/avivops:ro"):
         assert flag in text
     assert "trap cleanup EXIT" in text
+
+
+# --- M8.3: base images pinned by digest, Dependabot updates -------------------------------------
+
+DEPENDABOT = ROOT / ".github" / "dependabot.yml"
+PINNED_FROM = re.compile(r"^FROM\s+(\S+?):([\w.-]+)@sha256:[0-9a-f]{64}\s+AS\s+\S+$")
+
+
+def _from_lines() -> list[str]:
+    lines = (ROOT / "Dockerfile").read_text(encoding="utf-8").splitlines()
+    return [line.strip() for line in lines if line.startswith("FROM ")]
+
+
+def test_external_base_images_are_pinned_by_tag_and_digest() -> None:
+    stages = set()
+    for line in _from_lines():
+        name = line.split()[1]
+        if name in stages:  # a stage built on an earlier, already pinned stage
+            continue
+        assert PINNED_FROM.fullmatch(line), f"pin by tag and digest: {line}"
+        stages.add(line.split()[-1])
+    assert {"python-base", "uv"} <= stages
+
+
+def test_no_variable_from_lines() -> None:
+    # Dependabot reads literal FROM lines; an ARG-named image would silently stop being updated.
+    assert all("$" not in line for line in _from_lines())
+
+
+def test_dependabot_updates_docker_and_actions_only() -> None:
+    config = yaml.safe_load(DEPENDABOT.read_text(encoding="utf-8"))
+    assert config["version"] == 2
+    ecosystems = {update["package-ecosystem"]: update for update in config["updates"]}
+    assert set(ecosystems) == {"docker", "github-actions"}  # Python dependencies stay manual
+    for update in ecosystems.values():
+        assert update["directory"] == "/" and update["schedule"]["interval"] == "weekly"
+    ignored = {rule["dependency-name"]: rule["update-types"] for rule in ecosystems["docker"]["ignore"]}
+    assert set(ignored["python"]) == {"version-update:semver-major", "version-update:semver-minor"}
