@@ -36,7 +36,7 @@ flowchart LR
 | M6 | GCP foundation & first GKE deploy | ✅ ([10-m6-plan.md](10-m6-plan.md)) | gcloud, APIs, cluster, Artifact Registry, Secret Manager |
 | M7 | Domain, Ingress & HTTPS | ✅ ([11-m7-plan.md](11-m7-plan.md)) | DNS record in Cloud DNS, static IP |
 | M8 | CI/CD with GitHub Actions | ✅ ([12-m8-plan.md](12-m8-plan.md); live-path deploy test deferred) | Workload Identity Federation |
-| M9 | E2E tests | ✅ ([13-m9-plan.md](13-m9-plan.md); first CI runs after the merge, M9.7) | Test-repo token as a `production` environment secret |
+| M9 | E2E tests | ✅ ([13-m9-plan.md](13-m9-plan.md); M9.7a fix after the first CI run) | Test-repo token as a `production` environment secret |
 | M10 | Operational readiness & Phase 2 backlog | ⬜ | Budget alert, alerting channel |
 
 M1 and M2 are independent and can be done in either order. M5 (Dockerfile) technically only needs M2, but building it after M4 avoids re-doing it.
@@ -215,7 +215,7 @@ M1 and M2 are independent and can be done in either order. M5 (Dockerfile) techn
   - ✅ **M9.3** *(you, done 2026-12-15)* Fine-grained token for `avivops-sandbox` only (expires 2027-03-15) as the `production` environment secret `E2E_GITHUB_TOKEN`; WIF condition widened to `e2e.yml`.
   - ✅ **M9.4** *(done 2026-12-15)* `e2e.yml`: `workflow_run` after a successful deploy + `workflow_dispatch`; jobs `state` → `e2e` (resume if paused) → `restore` (`always()`, pause if it was paused); shared concurrency group with `deploy.yml`.
   - ✅ **M9.5** *(done 2026-12-15)* Live run from the laptop: sandbox PR #6 reviewed in 11.2 s, same comment updated in 11.3 s (both `full`), cleaned up, paused with no LB left.
-  - ✅ **M9.6** *(done 2026-12-15)* Docs, limitations, PR. ⬜ **M9.7** after the merge: the merge's deploy → first automatic E2E; one dispatched run cancelled mid-way to prove `restore`.
+  - ✅ **M9.6** *(done 2026-12-15)* Docs, limitations, PR. 🟨 **M9.7** after the merge: the merge's deploy passed; the first automatic E2E failed at the resume check (404 from the LB's default backend right after a 200) and `restore` paused again (proven on a real failure). **M9.7a:** resume now needs 3 rounds in a row of `/healthz` 200 + unsigned webhook 401. Then the next automatic run, and one dispatched run cancelled mid-way to prove `restore`.
   - *Original task text:*
   - **M9.1** `tests/e2e/` script: in the test repo, create a branch with a tiny docs change (simple path, cheapest LLM run), open a PR, poll for the AvivOps comment whose marker matches the head SHA (timeout ~5 min), push a second commit and expect the comment to be **updated** for the new SHA, then close the PR and delete the branch.
   - **M9.2** `e2e.yml`: `workflow_dispatch` + after successful deploy; uses a fine-grained token scoped to the **test repo only** stored as an Actions secret.

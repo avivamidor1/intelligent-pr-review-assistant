@@ -49,7 +49,7 @@ When a `deploy.yml` run on `main` succeeds, `.github/workflows/e2e.yml` starts (
 
 | State before | What the E2E does | State after | Cost |
 |---|---|---|---|
-| **Paused** | `deploy/workload.sh resume` (HTTPS ~4–5½ min, waits up to 15), the E2E, then the separate `restore` job runs `deploy/workload.sh pause`, **also when the E2E fails, times out or is cancelled** | paused | ~10 min of LB + pod ≈ $0.007, plus two reviews ≈ $0.02 (Anthropic) |
+| **Paused** | `deploy/workload.sh resume` (HTTPS ~4–5½ min; waits up to 15 for 3 rounds in a row of `/healthz` 200 + unsigned webhook 401), the E2E, then the separate `restore` job runs `deploy/workload.sh pause`, **also when the E2E fails, times out or is cancelled** | paused | ~10 min of LB + pod ≈ $0.007, plus two reviews ≈ $0.02 (Anthropic) |
 | **Live** | the E2E only | live | two reviews ≈ $0.02 |
 | *Short break* / no Deployment | fails at once, changes nothing | unchanged | — |
 
@@ -117,7 +117,7 @@ So the workload is **paused by default** and resumed for testing or demos (11-m7
 | | Commands | Takes | Charges while in this state |
 |---|---|---|---|
 | **Pause** (Ingress first, so traffic stops before the pod drains) | **`deploy/workload.sh pause`**, i.e.<br>`kubectl -n avivops delete -f deploy/k8s/60-ingress.yaml`<br>`kubectl -n avivops scale deploy/avivops --replicas=0` | seconds (running reviews drain first, ≤ 90 s) | IP only: $0.01/h |
-| **Resume** (changed in M8) | **`deploy/workload.sh resume`** (waits for HTTPS, up to 15 min), i.e.<br>`kubectl apply -f deploy/k8s/60-ingress.yaml`<br>`kubectl -n avivops scale deploy/avivops --replicas=1`<br>`kubectl -n avivops rollout status deploy/avivops --timeout=5m`<br>then wait for `curl -sS https://api.avivops.com/healthz` → 200 | pod Ready ~40 s on a warm node, ~2½ min from a cold one (M8.6); **HTTPS ~5½ min** (measured 2026-12-14) | LB $0.025/h + pod ≈ $0.016/h ≈ **$0.04/h** (the IP is then free) |
+| **Resume** (changed in M8) | **`deploy/workload.sh resume`** (waits up to 15 min until HTTPS is stable: 3 rounds in a row, 10 s apart, of `/healthz` 200 and an unsigned webhook 401; a single 200 isn't enough while a new LB's routing spreads), i.e.<br>`kubectl apply -f deploy/k8s/60-ingress.yaml`<br>`kubectl -n avivops scale deploy/avivops --replicas=1`<br>`kubectl -n avivops rollout status deploy/avivops --timeout=5m`<br>then wait for `curl -sS https://api.avivops.com/healthz` → 200 | pod Ready ~40 s on a warm node, ~2½ min from a cold one (M8.6); **HTTPS ~5½ min** (measured 2026-12-14) | LB $0.025/h + pod ≈ $0.016/h ≈ **$0.04/h** (the IP is then free) |
 | **Is it running?** | `deploy/workload.sh status` (prints `paused`, `live`, `break` or `absent`)<br>`kubectl -n avivops get deploy,pods,ingress`<br>`gcloud compute forwarding-rules list` (empty while paused) | | |
 | *Short break* (pod only) | `kubectl -n avivops scale deploy/avivops --replicas=0` | | **The LB keeps billing** ($0.025/h). Only for a few minutes |
 
