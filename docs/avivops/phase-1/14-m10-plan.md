@@ -204,3 +204,16 @@ Approved by you: the local ignored files only, and the old branches; every track
 - **Budget:** you checked the ₪70 budget's alert rules in the console and confirmed they're in place. This month's spend figure wasn't recorded; the last recorded figure is ₪40 (M9.3).
 - **Anthropic spend limit and alert: skipped for now** (your choice). Until it's set, a runaway Anthropic bill is caught only by Anthropic's own billing emails, not by the GCP budget. Carried into the runbook and the backlog.
 - **Not verified yet:** that an alert actually sends an email. That's the M10.4 fire drill.
+
+### M10.4: drills (you ran them, I verified read-only; 2026-12-15, UTC)
+**Fire drill (free), passed on the second try.** A synthetic entry written through the Logging API (`entries:write`, log `avivops-drill`, resource `k8s_container` cluster/namespace/container `avivops`, pod `m10-drill`, `ERROR`, `"drill": true`).
+- **Try 1, 08:51:18:** ingested and matched by the policy's exact filter, but **no alert opened** (none 16 min later). Nothing else explained it: the policy was enabled, linked, with no label extraction; no snoozes; no sink exclusions; no alerts at all, so the daily cap of 20 wasn't hit. The policy had been created at 08:48:13, **3 minutes before** the entry.
+- **Try 2, 09:11:36** (the policy ~23 min old): alert `0.og8gyjbt1g05` on `avivops-error-logged` **opened at 09:12:39** (~1 min); you got the email ~5 min after the write, in the inbox. The alert closes on its own after 1 day (`autoClose`).
+- **Conclusion:** the policy, the filter, the channel and email delivery work. A **new log-based policy needs some minutes before it evaluates entries**. I found no Google doc that states this delay; it's what we observed. Rule for the future: wait ~15 min after creating or editing a log-based policy before relying on it (runbook).
+
+**Rollback rehearsal (paused path, < $0.002), passed.** From your laptop with `deploy/deploy.sh`:
+- `--dry-run …:59461e6c75ad`: `dry run done; nothing was changed`.
+- **Rollback to `59461e6c75ad`:** rollout Ready, `state after: paused`, back to 0. Pod `avivops-7b5cb7dbbf-q5m62` started 09:17:19 and drained at 09:17:24 with `dropped: 0`. Revision 8.
+- **Roll forward to `5aa1878e9eb2`:** rollout Ready, paused, back to 0. Pod `avivops-6db875cc45-fk5d2` 09:19:27–09:19:33, `dropped: 0`. Revision 9. Both reused their earlier ReplicaSets (same pod template).
+- **Afterwards:** `workload.sh status` → `paused` on `5aa1878e9eb2`; no pods, no Ingress, no forwarding rules. No WARNING or ERROR from either pod (the restart and uptime alerts weren't triggered: new pods, seconds of uptime).
+- **Not rehearsed:** a live rollback (`rollout undo` with the LB up). It's for the certificate-renewal window, with the deferred live-path deploy.
