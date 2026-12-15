@@ -58,7 +58,7 @@ Assumptions: the GCP project exists and has billing enabled; you are Owner on it
 | # | Action | Where | Why | Produces | Needed by | When |
 |---|---|---|---|---|---|---|
 | C1 | Install **gcloud CLI** and the `gke-gcloud-auth-plugin` component; `gcloud auth login`; `gcloud config set project <PROJECT_ID>`; `gcloud config set compute/region <REGION>` | Your Mac | All GCP setup and `kubectl` auth (gcloud is currently **not installed**) | Local auth | M6 | Done (M6) |
-| C2 | Confirm billing is linked; create a **budget with alerts** (e.g. 50/90/100%) | Console → Billing → Budgets & alerts | GKE, LB and IPs cost money even when idle; avoid surprises | — | M6 (before creating resources) | Done (M6) |
+| C2 | Confirm billing is linked; create a **budget with alerts** (e.g. 50/90/100%) | Console → Billing → Budgets & alerts | GKE, LB and IPs cost money even when idle; avoid surprises | — | M6 (before creating resources) | Done (M6); the ₪70 budget's alert rules re-checked by you in M10.3 |
 | C3 | Enable APIs: `container`, `artifactregistry`, `secretmanager`, `compute`, `iam`, `iamcredentials`, `sts` (`*.googleapis.com`); `dns` only if using Cloud DNS | `gcloud services enable …` | Each service must be enabled per project | — | M6–M8 | Done (M6) |
 | C4 | Create **Artifact Registry** Docker repo `avivops` in your region | `gcloud artifacts repositories create` | Stores container images close to the cluster | Image path `REGION-docker.pkg.dev/PROJECT/avivops/avivops` *(not secret)* | M6.2, M8 | Done (M6) |
 | C5 | Create **GKE Autopilot** cluster `avivops` (regional) | `gcloud container clusters create-auto` | Runtime (D7) | Cluster name/region *(not secret)* | M6.5 | Done (M6) |
@@ -66,7 +66,7 @@ Assumptions: the GCP project exists and has billing enabled; you are Owner on it
 | C7 | Enable the **Secret Manager add-on** on the cluster; grant the pod's Kubernetes ServiceAccount (`avivops/avivops`) `roles/secretmanager.secretAccessor` on those secrets via Workload Identity | `gcloud container clusters update … --enable-secret-manager`; `gcloud secrets add-iam-policy-binding` | Pod reads secrets with no key file | — | M6.4 | Done (M6) |
 | C8 | Reserve a **global static external IP** `avivops-ip` | `gcloud compute addresses create --global` | Stable address for the DNS record and Ingress | IP address *(not secret)*: `34.117.122.90`. Free while the Ingress uses it, **$0.01/h while paused** | M7 | Done (M7) |
 | C9 | **Workload Identity Federation** for GitHub Actions: pool + OIDC provider (`token.actions.githubusercontent.com`) with an attribute condition on `assertion.repository == "avivamidor1/intelligent-pr-review-assistant"`; deploy service account with `roles/artifactregistry.writer` (on the repo) and `roles/container.developer` (project) | IAM → Workload Identity Federation (or gcloud) | CI deploys without stored keys (D10) | Provider resource name, SA email *(not secret)* → committed in `deploy.yml`'s `env:` | M8.4 | **Done (M8.4)**: pool `github`, provider `github-actions` with a condition on the repository **ID** `1451926991`, `refs/heads/main`, `deploy.yml` and environment `production`; SA `github-deployer` (AR writer on `avivops`, `container.developer`, `workloadIdentityUser` for this repository only; no user-managed keys). **M9.3:** the condition also admits `e2e.yml` (same repository ID, `main`, `production`). Also the AR cleanup policy (`deploy/artifact-registry-cleanup.json`). [12-m8-plan.md](12-m8-plan.md) |
-| C10 | Log-based alert policies + notification channel (email) | Console → Logging → Log-based metrics / Monitoring → Alerting | Know when jobs fail | — | M10 | Later (M10) |
+| C10 | Log-based alert policies + notification channel (email) | Console → Logging → Log-based metrics / Monitoring → Alerting | Know when jobs fail | Channel and policy IDs *(not secret)* | M10 | **Done (M10.3)**: email channel `AvivOps email` and the three policies from `deploy/monitoring/` (`gcloud monitoring policies create --policy-from-file … --notification-channels …`; the channel needs `gcloud components install beta`). No log-based metric. Fire drill passed (M10.4). IDs in [14-m10-plan.md](14-m10-plan.md) |
 
 Docs:
 - Install gcloud — https://cloud.google.com/sdk/docs/install
@@ -104,7 +104,7 @@ Docs: Cloud DNS zones — https://cloud.google.com/dns/docs/zones · Managed cer
 
 | Secret | Created in | Local storage | Cloud storage | CI | Rotation |
 |---|---|---|---|---|---|
-| `ANTHROPIC_API_KEY` | Anthropic Console → API keys. Create a **separate production key** `avivops-prod`, and set a **spend limit / usage alert** in the console | `.env` (your dev key) | Secret Manager `anthropic-api-key` (done M6.7; mounted as a file, read via `ANTHROPIC_API_KEY_FILE`) | Not needed (tests are offline) | New key → new secret version → restart pod → revoke old |
+| `ANTHROPIC_API_KEY` | Anthropic Console → API keys. Create a **separate production key** `avivops-prod`, and set a **spend limit / usage alert** in the console (**not set yet**: skipped in M10.3; the GCP budget doesn't cover Anthropic) | `.env` (your dev key) | Secret Manager `anthropic-api-key` (done M6.7; mounted as a file, read via `ANTHROPIC_API_KEY_FILE`) | Not needed (tests are offline) | New key → new secret version → restart pod → revoke old |
 | GitHub App private key | G5 | `~/.avivops/github-app.pem` | Secret Manager `github-app-private-key` (done M6.7; read via `AVIVOPS_GITHUB_APP_PRIVATE_KEY_PATH`) | Not needed | Generate new key → new version → restart → delete old key in App settings |
 | Webhook secret | G2 | `~/.avivops/webhook_secret` | Secret Manager `github-webhook-secret` (done M6.7; read via `AVIVOPS_WEBHOOK_SECRET_FILE`) | Not needed | Change in App settings and Secret Manager together (brief window of 401s; redeliver) |
 | GitHub App ID | G4 *(not secret)* | `.env` | Deployment env var | — | — |
@@ -138,4 +138,4 @@ Docs: GitHub Actions variables — https://docs.github.com/en/actions/learn-gith
 | Error tracking (Sentry etc.) | Future | Cloud Logging Error Reporting covers Phase 1 |
 | Terraform Cloud / state bucket | Future | IaC deferred |
 | Cloud SQL, Pub/Sub, Cloud Tasks, Redis | Future (Phase 2+) | See architecture D3/D4 |
-| Uptime check (Cloud Monitoring) on `/healthz` | Optional in M10 | Cheap external availability signal |
+| Uptime check (Cloud Monitoring) on `/healthz` | **Not used** (M10) | It would alert all the time while paused; the `avivops-left-running` and error alerts plus the E2E after each deploy cover Phase 1 |

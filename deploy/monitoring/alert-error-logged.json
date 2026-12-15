@@ -1,0 +1,24 @@
+{
+  "displayName": "avivops-error-logged",
+  "documentation": {
+    "content": "The AvivOps service logged an entry at ERROR or above: a failed review job (outcome fatal, github_error or timeout), a failed engine run, a failed comment post or a queue error.\n\nCheck: Cloud Logging, namespace `avivops`, severity >= ERROR, around the incident time; the entry's `job_id`, `repo`, `pr` and `outcome` fields. What to do: docs/avivops/phase-1/runbook.md (\"Alerts\").",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "ERROR log entry from the avivops container",
+      "conditionMatchedLog": {
+        "filter": "resource.type=\"k8s_container\" AND resource.labels.cluster_name=\"avivops\" AND resource.labels.namespace_name=\"avivops\" AND resource.labels.container_name=\"avivops\" AND severity>=ERROR"
+      }
+    }
+  ],
+  "alertStrategy": {
+    "notificationRateLimit": {
+      "period": "1800s"
+    },
+    "autoClose": "86400s"
+  },
+  "severity": "ERROR",
+  "enabled": true
+}

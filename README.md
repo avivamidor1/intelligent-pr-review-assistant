@@ -1,10 +1,101 @@
-# Intelligent PR Review Assistant
+# Intelligent PR Review Assistant · AvivOps
 
-A one-shot command-line tool, built with LangGraph and LangChain on Claude. It reviews **any pull request** given in the assignment's JSON format and writes a structured review: `risk_level`, `risk_reasoning`, `architectural_impact`, `review_focus_areas`, `complexity_score`, `confidence` and `reasoning_trace`. It reads only the PR file: there's no GitHub integration, no repository access and no persistence.
+An AI pull-request reviewer built with LangGraph and LangChain on Claude. One review engine has two front-ends:
 
-The review of the provided mock PR is in [`code_review_output.json`](code_review_output.json). The full design is in [`docs/PLAN.md`](docs/PLAN.md).
+- **AvivOps**, a GitHub App service on Google Kubernetes Engine. Install the App on a repository, and every opened or updated pull request gets **one review comment**, updated in place on each push.
+- **A one-shot CLI**: a PR as JSON in, a structured review as JSON out (`risk_level`, `risk_reasoning`, `architectural_impact`, `review_focus_areas`, `complexity_score`, `confidence`, `reasoning_trace`).
 
-## Quick start
+The engine's design is in [`docs/PLAN.md`](docs/PLAN.md). The service's architecture, decisions, milestone plans and operations are in [`docs/avivops/phase-1/`](docs/avivops/phase-1/README.md), with the [runbook](docs/avivops/phase-1/runbook.md) for when something breaks.
+
+## Architecture
+
+```mermaid
+flowchart TB
+    subgraph GH["GitHub"]
+        DEV["Developer opens or<br/>pushes to a PR"] --> REPO[("Repository with the<br/>AvivOps App installed")]
+        API["GitHub REST API"]
+    end
+
+    subgraph GCP["Google Cloud · us-central1"]
+        LB["HTTPS Ingress<br/>api.avivops.com<br/>static IP · managed certificate"]
+        subgraph POD["GKE Autopilot · namespace avivops · 1 pod"]
+            direction LR
+            WEB["FastAPI<br/>POST /webhooks/github<br/>signature · filter · allowlist"] -->|"202, enqueue"| Q[["In-process worker queue<br/>per-PR coalescing"]]
+            Q --> JOB["Review job<br/>GitHub client → adapter"]
+            JOB --> ENG["LangGraph review engine<br/>agent_workflow"]
+            ENG --> RND["Comment renderer"]
+        end
+        SM["Secret Manager"] -.->|"mounted as files"| POD
+        AR["Artifact Registry"] -.->|"image"| POD
+        POD -.->|"JSON logs"| LOG["Cloud Logging<br/>+ alert policies → email"]
+    end
+
+    REPO -->|"pull_request webhook<br/>HMAC-signed"| LB --> WEB
+    JOB <-->|"installation token, PR files,<br/>repository context"| API
+    RND -->|"one PR comment,<br/>updated in place"| API
+    ENG <-->|"Claude API"| ANT["Anthropic"]
+
+    subgraph CI["GitHub Actions"]
+        CIY["ci.yml<br/>every PR: ruff, tests,<br/>image + smoke test"]
+        DEP["deploy.yml<br/>merge to main: build, push,<br/>deploy.sh"] --> E2E["e2e.yml<br/>real PR in a sandbox repo"]
+    end
+    DEP -.->|"keyless (Workload<br/>Identity Federation)"| AR
+    DEP -.-> POD
+    E2E -.->|"resume → test → restore"| LB
+```
+
+### How a review flows
+1. GitHub sends a signed `pull_request` webhook (opened, synchronize, reopened, ready for review) to `https://api.avivops.com/webhooks/github`.
+2. The service checks the HMAC signature on the raw body, the size and headers, skips drafts and closed PRs, and checks the repository owner against a **deny-by-default allowlist** before anything costs money. It answers `202` in milliseconds.
+3. A bounded in-process queue runs one job per PR at a time. A newer push replaces a queued job and makes a running one stop before posting.
+4. The job gets a short-lived installation token for that one repository, then fetches the PR, its files and the repository's context (`.avivops/context.md` or a few standard files, read from the **base** branch so a PR can't rewrite its own instructions).
+5. An adapter turns that into the engine's input; the **unchanged LangGraph engine** reviews it; a renderer writes Markdown with a hidden marker (mentions neutralised, length capped).
+6. The job re-checks that the PR is still on the same commit, then creates or updates **its one comment**. Failures post a short notice that lets the same commit be retried.
+
+Nothing is stored: no database, no disk writes; GitHub is the source of truth. Logs hold IDs, outcomes and timings only, never diffs, PR text, tokens or keys.
+
+## Deploy, CI/CD and E2E
+
+| Workflow | When | What |
+|---|---|---|
+| [`ci.yml`](.github/workflows/ci.yml) | Every PR (required by the `main` ruleset) | `ruff check .`, the offline test suite, a linux/amd64 image build and a container smoke test (non-root, read-only, `/healthz`, unsigned webhook 401, graceful SIGTERM). No secrets |
+| [`deploy.yml`](.github/workflows/deploy.yml) | A merge to `main` that changes the code, dependencies, image or `deploy/`; or on demand | CI → keyless Google auth (Workload Identity Federation) → build → smoke test of that exact image → push `:<commit sha12>` → [`deploy/deploy.sh`](deploy/deploy.sh), which **keeps the paused or live state** |
+| [`e2e.yml`](.github/workflows/e2e.yml) | After every successful deploy; or on demand. Never on PRs | Resumes the workload if paused, opens a small docs PR in a sandbox repository, expects one AvivOps comment for the head commit, pushes again and expects the **same** comment updated, cleans up, and pauses again in a separate job that always runs |
+
+Kubernetes manifests are plain YAML in [`deploy/k8s/`](deploy/k8s/README.md). Rollback is `deploy/deploy.sh <earlier image tag>` ([runbook](docs/avivops/phase-1/runbook.md#rollback)).
+
+## Running costs, pause and resume
+
+The workload is **paused by default** (no load balancer, no pod) and resumed for testing and demos:
+
+```bash
+deploy/workload.sh status    # paused | live
+deploy/workload.sh resume    # waits until HTTPS is stable (~5 min)
+deploy/workload.sh pause
+```
+
+| | Cost (us-central1) |
+|---|---|
+| Paused (the reserved IP only) | ≈ $0.24/day |
+| Live (load balancer + pod; the IP is then free) | ≈ $0.04/hour |
+| One E2E run from paused | ≈ $0.03 (≈ $0.007 GCP + two reviews on Anthropic) |
+| One review (Anthropic) | ≈ $0.01 for a small docs PR; ≈ $0.19 for the sample complex PR |
+| GKE cluster fee | covered by the GKE free tier (one Autopilot cluster) |
+
+A ₪70/month GCP budget alerts by email; three Cloud Monitoring alerts email on a service error, a container restart, or the workload being left live for more than 3 hours ([`deploy/monitoring/`](deploy/monitoring/)).
+
+## Security and data
+- **Data processors:** GitHub, Google Cloud and Anthropic. PR content (titles, descriptions, patches, the context file) goes to Anthropic for the review; nothing else leaves the pod. Jev and Langfuse are off in production.
+- **Secrets** live only in Secret Manager and reach the pod as read-only files through Workload Identity; CI has no keys at all (Workload Identity Federation, restricted to this repository, `main` and the `production` environment).
+- The container runs as non-root on a read-only filesystem; PR content is treated as untrusted data throughout ([architecture §7](docs/avivops/phase-1/02-architecture.md#7-security-boundaries)).
+
+## Service limitations (Phase 1)
+- **One replica, in-memory queue:** a restart loses queued reviews, and webhooks sent while paused or during a deploy are lost; redeliver them or push again.
+- **Paused by default:** reviews happen only while the workload is live.
+- **The allowlist decides who gets reviews**; the App is installable by anyone but reviews nothing for other accounts.
+- One environment (production) plus a sandbox repository; no staging, no Terraform. What a later phase could add is in [architecture §9](docs/avivops/phase-1/02-architecture.md#9-phase-1-vs-future-extensions).
+
+## The CLI
 
 You need **Python 3.12 or newer**. Run every command from the repository root.
 
@@ -21,6 +112,8 @@ cp .env.example .env                     # then set ANTHROPIC_API_KEY (required)
 python analyze_pr.py --pr pr_input.json --output code_review_output.json   # with uv: uv run python analyze_pr.py …
 ```
 
+The review of the provided mock PR is in [`code_review_output.json`](code_review_output.json).
+
 | Exit code | Meaning |
 |---|---|
 | 0 | Full review written |
@@ -28,9 +121,11 @@ python analyze_pr.py --pr pr_input.json --output code_review_output.json   # wit
 | 2 | Invalid input (unreadable, over 20 MB, not UTF-8, not JSON, or not the expected format). Nothing is written. |
 | 1 | Fatal error: a missing or rejected API key, a bug, or an unwritable output path. In the last case the review is printed to stdout instead. |
 
-**Cost and time** (measured on 2026-11-21; the costs are estimates from list prices): the mock PR took 40 s and ≈ $0.19 (architecture analyst ≈ $0.06, risk agent ≈ $0.09 over 3 calls, synthesis ≈ $0.05). 
+**Cost and time** (measured on 2026-11-21; the costs are estimates from list prices): the mock PR took 40 s and ≈ $0.19 (architecture analyst ≈ $0.06, risk agent ≈ $0.09 over 3 calls, synthesis ≈ $0.05).
 
-## How it works
+## The review engine
+
+### How it works
 
 ```mermaid
 flowchart TD
@@ -62,7 +157,7 @@ flowchart TD
 - When no model review is available (synthesis failed, or both analysts did), a deterministic rule-based review is written, with confidence fixed at 0.2. Both cases exit 3.
 - A rejected API key or a bug stays fatal (exit 1), so it's never hidden behind "degraded".
 
-## Design choices and trade-offs
+### Design choices and trade-offs
 
 **Why LangGraph.** A review here is a workflow, not one prompt: it branches on the PR, runs two analyses at once, loops back once when validation fails, and recovers from a failed stage. All of it shares typed state. LangGraph makes each of those an explicit, testable graph feature instead of hand-wired calls ([§2](docs/PLAN.md#langgraph-features-and-why-each-one-is-used)):
 
@@ -94,7 +189,7 @@ flowchart TD
 - **`anthropic`:** its error classes decide which failures degrade the review and which are fatal.
 - **Pydantic** for every schema, and **python-dotenv** to load `.env`.
 
-## Limitations and what isn't built
+### Limitations and what isn't built
 
 - **It sees only the diff:** no code outside it, no test results, no project history ([§4](docs/PLAN.md#4-context-sources--limitations)). Confidence is capped where this matters, and points it can't check become "verify …" focus areas.
 - **`complexity_score` measures structure** (size, spread, core files, new modules), not how subtle a change is.
@@ -102,18 +197,22 @@ flowchart TD
 - **Tested offline only, never seen on the real API:** a refusal, a schema mismatch after the retry, a 5xx or 429 after the SDK's retries, the agent hitting its step limit, and a failed synthesis retry. If the risk agent fails, the usage it already spent isn't counted.
 - **Not built** ([§11](docs/PLAN.md#11-deliberately-not-built)): checkpointing or memory (this is a one-shot CLI; they'd earn their place with follow-up questions, resuming, or human-in-the-loop via `interrupt()`), a vector DB or RAG (the project context is one page; full-repository access would justify it), streaming, and an evaluation set.
 
+
 ## Development
 
-- **Tests:** `uv run pytest` runs offline, with no API key and no network: fake LLMs, a scripted agent model and a mock Jev transport.
+- **Tests:** `uv run pytest` runs offline, with no API key and no network: fake LLMs, a scripted agent model, a mock Jev transport, a fake GitHub (`httpx.MockTransport`), and fake `kubectl`/`curl` for the deploy scripts. `uv run ruff check .` lints the whole repository. Both run in `ci.yml`.
+- **The service locally:** `uv run --env-file .env uvicorn avivops.app:app --port 8000`, with the App's settings in `.env` (see `.env.example`); GitHub reaches it through a smee.io channel ([checklist](docs/avivops/phase-1/04-external-setup-checklist.md#additional-services)). The container runs `python -m avivops`.
+- **The E2E by hand** (paid, against a live workload): [`deploy/k8s/README.md`](deploy/k8s/README.md#e2e-after-every-deploy-m9).
 - **Dependencies:** after changing `pyproject.toml`, regenerate the pinned list with `uv export --no-dev --no-hashes --format requirements.txt --frozen -o requirements.txt`.
-- **Graph diagram:** `uv run python -m agent_workflow.graph` writes `workflow.png`, rendered by the mermaid.ink web service, so it needs network access.
-- **Langfuse (optional):** I use a self-hosted Langfuse (in `langfuse/`) for tracing and evaluation while developing. It's turned on only when its keys are set in `.env`, it's not in `requirements.txt`, and the application never needs it.
+- **Graph diagram:** `uv run python -m agent_workflow.graph` writes `workflow.png` (git-ignored), rendered by the mermaid.ink web service, so it needs network access.
+- **Langfuse (optional):** I use a self-hosted Langfuse (in `langfuse/`) for tracing and evaluation while developing. It's turned on only when its keys are set in `.env`, it's not in `requirements.txt` or the image, and the application never needs it.
 
 ## How I worked with AI tools
 
 I built this with **Claude Code** (Claude Opus 5.5) as a pair programmer, on a plan-first workflow:
 - **Plan before code.** The design was written and revised in [`docs/PLAN.md`](docs/PLAN.md) before implementation. A senior engineer's review cut the first, three-lane design down to the current one.
 - **Explicit phases.** Each phase in [`docs/phases.md`](docs/phases.md) got explicit sub-tasks (signatures, rules, expected test values) and open decisions, each with a recommendation and an alternative. I approved or changed every one before any code was written. That file records each decision, review finding and result.
+- **AvivOps, the same way.** The service started with an assessment and an architecture proposal (decisions D1–D13), then one plan per milestone (M0–M10) in [`docs/avivops/phase-1/`](docs/avivops/phase-1/README.md), each approved before any code, with one branch and one PR per milestone. Every paid or cloud step was confirmed first and recorded with its result and cost.
 - **Standing rules** for the assistant are in [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md): no new graph nodes without a plan change, no paid API calls in tests, and never claiming that untested behaviour works.
 - **Validating the output.** After each phase, review agents (code review and simplification) checked the work, and I chose which findings to apply. Deliberately broken code (fault injection) confirmed the tests catch real bugs. Small experiments checked library and provider behaviour before the code relied on it: LangGraph's error-handler semantics (offline), Jev's response format and Anthropic's error types (on the real APIs).
 

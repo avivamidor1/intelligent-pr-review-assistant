@@ -1,0 +1,35 @@
+{
+  "displayName": "avivops-container-restarts",
+  "documentation": {
+    "content": "The avivops container restarted within the last 15 minutes (e.g. CrashLoopBackOff after a bad configuration, or out of memory). A deploy replaces the pod and is not a restart.\n\nCheck: `kubectl -n avivops get pods` and `kubectl -n avivops describe pod`; the service's startup logs. What to do: docs/avivops/phase-1/runbook.md (\"Alerts\").",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "Container restart count increased",
+      "conditionThreshold": {
+        "filter": "resource.type=\"k8s_container\" AND resource.labels.cluster_name=\"avivops\" AND resource.labels.namespace_name=\"avivops\" AND resource.labels.container_name=\"avivops\" AND metric.type=\"kubernetes.io/container/restart_count\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "900s",
+            "perSeriesAligner": "ALIGN_DELTA",
+            "crossSeriesReducer": "REDUCE_SUM"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 0,
+        "duration": "60s",
+        "trigger": {
+          "count": 1
+        },
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_INACTIVE"
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  },
+  "severity": "ERROR",
+  "enabled": true
+}

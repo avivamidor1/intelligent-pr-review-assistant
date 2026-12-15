@@ -2,6 +2,8 @@
 
 Plain manifests (architecture D10), applied by [`deploy/deploy.sh`](../deploy.sh), which `.github/workflows/deploy.yml` runs on every merge to `main` that changes the image or the manifests (M8). The numeric prefixes set the apply order: the script applies the files alphabetically, and the Namespace must exist first. **Never `kubectl apply -f deploy/k8s/` by hand any more:** the image tag in `30-deployment.yaml` is only the bootstrap tag (M6), so a whole-directory apply rolls the cluster back to it (and also recreates the Ingress and sets `replicas: 1`). Plans and verification: [10-m6-plan.md](../../docs/avivops/phase-1/10-m6-plan.md) (workload), [11-m7-plan.md](../../docs/avivops/phase-1/11-m7-plan.md) (public HTTPS endpoint) and [12-m8-plan.md](../../docs/avivops/phase-1/12-m8-plan.md) (CI/CD).
 
+**Operations** (alerts, failures, rotation, renewals): [`docs/avivops/phase-1/runbook.md`](../../docs/avivops/phase-1/runbook.md). Alert policies: [`../monitoring/`](../monitoring/) (M10). Phase 1 is complete (M0–M10).
+
 | File | Object | Notes |
 |---|---|---|
 | `00-namespace.yaml` | Namespace `avivops` | |
@@ -78,7 +80,7 @@ kubectl -n avivops get deploy avivops -o jsonpath='{.spec.template.spec.containe
 gcloud artifacts docker images list us-central1-docker.pkg.dev/aviv-517610/avivops/avivops --include-tags --sort-by=~UPDATE_TIME --limit=10
 ```
 
-Artifact Registry keeps the 10 newest images and deletes older ones after 30 days ([`../artifact-registry-cleanup.json`](../artifact-registry-cleanup.json), applied once with `gcloud artifacts repositories set-cleanup-policies avivops --location=us-central1 --policy=deploy/artifact-registry-cleanup.json --no-dry-run`). **Rollback** = `deploy/deploy.sh` with an earlier tag from that list (or `kubectl -n avivops rollout undo deploy/avivops` while live); M10's runbook covers it.
+Artifact Registry keeps the 10 newest images and deletes older ones after 30 days ([`../artifact-registry-cleanup.json`](../artifact-registry-cleanup.json), applied once with `gcloud artifacts repositories set-cleanup-policies avivops --location=us-central1 --policy=deploy/artifact-registry-cleanup.json --no-dry-run`). **Rollback** = `deploy/deploy.sh` with an earlier tag from that list (or `kubectl -n avivops rollout undo deploy/avivops` while live); see the [runbook](../../docs/avivops/phase-1/runbook.md#rollback) (rehearsed on the paused path in M10.4).
 
 Building locally is only for experiments (`docker build --platform linux/amd64 -t avivops:dev .`, then `deploy/smoke-test.sh avivops:dev`). Images reach Artifact Registry only through `deploy.yml`.
 
