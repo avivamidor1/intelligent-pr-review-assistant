@@ -217,3 +217,28 @@ Approved by you: the local ignored files only, and the old branches; every track
 - **Roll forward to `5aa1878e9eb2`:** rollout Ready, paused, back to 0. Pod `avivops-6db875cc45-fk5d2` 09:19:27–09:19:33, `dropped: 0`. Revision 9. Both reused their earlier ReplicaSets (same pod template).
 - **Afterwards:** `workload.sh status` → `paused` on `5aa1878e9eb2`; no pods, no Ingress, no forwarding rules. No WARNING or ERROR from either pod (the restart and uptime alerts weren't triggered: new pods, seconds of uptime).
 - **Not rehearsed:** a live rollback (`rollout undo` with the LB up). It's for the certificate-renewal window, with the deferred live-path deploy.
+
+### M10.5: runbook (2026-12-15)
+[`runbook.md`](runbook.md), as decision 5:
+- quick facts and dates (certificate renewal, E2E token, alerting pricing);
+- what each alert means and what to do (including the ~15-minute delay seen in M10.4 for new log-based policies);
+- status, resume and pause;
+- deploy and rollback (as rehearsed);
+- Logs Explorer queries;
+- a table of 14 common failures;
+- secret rotation per secret;
+- redelivery;
+- certificate and token renewal;
+- the fire-drill command.
+
+It links to `deploy/k8s/README.md` instead of repeating it, and notes that Anthropic has no spend limit yet.
+- **Checked against the code:**
+  - the log message field is `msg` (not `message`);
+  - the job fields (`job_id`, `delivery_id`, `repo`, `pr`, `outcome`) and the rejection reasons are as named;
+  - the dedupe records a delivery ID only once it's handled, so a redelivery after a 503 or while paused is accepted;
+  - `--check-token` needs all four `E2E_*`/`AVIVOPS_URL` variables;
+  - the secrets are mounted from `versions/latest` at pod start (a new version needs a new pod);
+  - `gcloud monitoring policies update --policy-from-file` exists (GA);
+  - the deploy step name is exact.
+- Every relative link and anchor resolves. Docs only: 843 passed, `ruff check .` clean.
+- **Not exercised:** the rotation procedures, a live `rollout undo`, and the log queries other than the ones run in M10.4.
