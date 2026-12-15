@@ -1,6 +1,6 @@
 # 13 — M9 plan (Step B): E2E tests
 
-> Written 2026-12-15 · **Status: M9.0–M9.6 done 2026-12-15; M9.7 in progress: the first CI E2E run failed safely at the resume check (fixed in M9.7a, PR #24); the M9.7a merge's deploy failed on a smoke-test race (fixed in M9.7b with three more hardening fixes, branch `avivops/m9-smoke-race`).** Approved 2026-12-15, decisions 1–9 as written** (including the automatic run after every successful deploy). Two notes from the approval: (1) the HTTPS `/healthz` wait after a resume must be generous, at least ~10 minutes, so a slow Ingress cold start isn't a false failure (decision 3 uses 15 min); (2) the docs remind about the token's 90-day expiry (M9.6: `deploy/k8s/README.md` and the checklist).
+> Written 2026-12-15 · **Status: done 2026-12-15** (M9.0–M9.7b). The first CI E2E run failed safely at the resume check (fixed in M9.7a, PR #24); the M9.7a merge's deploy failed on a smoke-test race (fixed in M9.7b with three more hardening fixes, PR #25); the M9.7b merge's deploy and automatic E2E then **passed end to end**. The cancelled-run test of `restore` was skipped (your choice). Approved 2026-12-15, decisions 1–9 as written (including the automatic run after every successful deploy). Two notes from the approval: (1) the HTTPS `/healthz` wait after a resume must be generous, at least ~10 minutes, so a slow Ingress cold start isn't a false failure (decision 3 uses 15 min); (2) the docs remind about the token's 90-day expiry (M9.6: `deploy/k8s/README.md` and the checklist).
 > Branch: `avivops/m9-e2e` (from `main` at `1a06f28`).
 
 ## Goal
@@ -177,3 +177,41 @@ You asked for the fix and for anything else that could fail the next run. Review
 - **Tests:** +3 runner tests (`--check-token` reads only the repository and calls no service; a rejected token fails with the renewal hint and no token in the output; unknown arguments rejected before any call), +1 `workload.sh` test (the wall-clock limit), +5 workflow tests (no early-exit pipes, ×3 scripts; the pattern catches the M9.7 line; the free steps before the resume; room in the job's time limit). Mutations caught: the race put back, no wall-clock limit, no token check, a token check that checks nothing, the old 30-minute limit. **830 passed** with an empty environment, `ruff check .` clean.
 - **Reviewed and left as they are:** the runner's preflight (single-shot, but it now runs only after 3 stable rounds); a webhook lost by a 502 during delivery (GitHub doesn't retry it; after the stable check unlikely, and the runner would fail after 5 min with "no AvivOps comment yet", then `restore` pauses); `deploy.sh`'s live path (single check, settled LB; M10); `restore`'s `kubectl delete --timeout=5m` (took 2 min) within its 15-minute job.
 - **Next (after this PR's merge):** it changes `deploy/` and `e2e.yml`, so the merge deploys (smoke test fixed) and starts the automatic E2E, the first full CI run: token check → resume with the stable check → E2E → restore. ≈ $0.03. Then the cancelled-run test of `restore` with your OK.
+
+### M9.7 (end): the first full CI run passes (2026-12-15, UTC)
+PR [#25](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/25), merged as `5aa1878`.
+- **Deploy** ([run 49491491200](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/49491491200)): **success**, the fixed smoke test included; `paused` → push `…/avivops:5aa1878e9eb2` → rollout Ready → `state after: paused`.
+- **Automatic E2E** ([run 49491764865](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/49491764865), `workflow_run`): **success**, all three jobs.
+  - `state` (07:51:29–07:51:45): `paused`, image `5aa1878e9eb2`.
+  - `e2e` (07:51:49–07:58:50): install, then **token check** `avivops-sandbox readable`. That proves the `production` environment secret reaches a `workflow_run` job. WIF; `resume`: pod Ready after **14 s** (warm node), HTTPS stable for 3 rounds after **378 s** (no unstable round logged this time). Runner: preflight passed; [avivops-sandbox#7](https://github.com/avivamidor1/avivops-sandbox/pull/7) opened at `70e5989c5b62` → review after **10.9 s**; pushed `beb3c4ace788` → **same** comment ([#issuecomment-7727881050](https://github.com/avivamidor1/avivops-sandbox/pull/7#issuecomment-7727881050)) updated after **11.0 s**; PR closed, branch `avivops-e2e/20261215-075819-49491764865` deleted; `passed`.
+  - `restore` (07:58:54–08:00:46): `pause` (Ingress deleted, scaled to 0, ~1¾ min), read back `paused`.
+- **Checked afterwards (read-only):**
+  - PR #7: `closed`, not merged, non-draft.
+  - Exactly one comment, by `avivops-review-bot[bot]` (client ID `Iv23linHMZIiCHxJJEho`); marker `sha=beb3c4ace788…` (the second commit, not failed); no `> ⚠️` line; "Risk: 🟢 Low · Complexity 1/10 · Confidence 0.95".
+  - No `avivops-e2e/*` branch left.
+  - Cloud Logging (07:52–08:01): `missing_signature` ×4 (the three resume rounds and the runner's preflight; 401 by design); `opened` → **`full`** in 7.3 s; `synchronize` → **`full`** in 6.9 s; `closed` → `ignored: unsupported_action`. No errors.
+  - Forwarding rules, target HTTPS proxies, URL maps, backend services: **0**; `avivops-ip` `RESERVED`; `paused`.
+- **So the acceptance criteria hold:**
+  - E2E passes against production;
+  - cleanup ran (PR closed, branch deleted; on the failure path in the first run nothing had been created);
+  - paused before → paused after;
+  - no paid call on `pull_request`;
+  - the token is read only in `production` on `main`;
+  - ≈ cents per run.
+- **Skipped (your choice, 2026-12-15):** the dispatched run cancelled mid-way. `restore` is proven after a real failure (run 49485657317), and GitHub's docs say `always()` also runs on a cancel; not observed live.
+- **Cost of all M9 live runs:**
+  - M9.5 laptop: ≈ $0.02.
+  - First CI E2E (failed at resume): ≈ $0.005, no reviews.
+  - Skipped E2E: $0.
+  - This run: ~9 min of LB + pod ≈ $0.006 plus two reviews ≈ $0.015.
+  - **≈ $0.05 in all**, of which ≈ $0.015 GCP; the rest is Anthropic, outside the GCP budget.
+
+### Carried forward from M9 (into M10 and later)
+- **Every deploy now runs a paid E2E** (≈ $0.03; ~9 min of LB from paused), Dependabot merges included. Dispatch-only is one line (drop `workflow_run`).
+- **A failed `restore` leaves the LB up** (≈ $0.6/day); GitHub emails on a failed run. M10 alerting could watch for a forwarding rule older than an hour.
+- **`restore` on a cancelled run** is documented by GitHub but not observed live.
+- **The E2E token expires 2027-03-15**: renew it before then (checklist G8). It acts as you in the sandbox; each run leaves a closed PR there.
+- **`deploy.sh`'s live path** still uses a single HTTPS + webhook check; fine on a settled LB, but the same 3-round check could be reused (M10).
+- **Live coverage is the happy path** (open → review, push → update in place); coalescing, the failure notice (M4.4), allowlist denial and `already_reviewed` aren't exercised by the E2E.
+- **Shared concurrency group with the default queue:** a manual E2E queued behind a running run replaces a waiting deploy.
+- **Still open from M8:** the live-path deploy test and the certificate renewal, from about 2026-12-29 (expiry 2027-01-28).
