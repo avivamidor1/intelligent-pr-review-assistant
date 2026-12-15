@@ -457,7 +457,7 @@ def test_main_passes_and_writes_a_summary_without_the_token(tmp_path: Any, capsy
     summary = tmp_path / "summary.md"
     gh = FakeGitHub()
     code = run_e2e.main(
-        ENV | {"GITHUB_STEP_SUMMARY": str(summary), "E2E_RUN_ID": "7"},
+        ENV | {"GITHUB_STEP_SUMMARY": str(summary), "E2E_RUN_ID": "7"}, [],
         github_transport=gh.transport(), service_transport=service_transport(), sleep=lambda _: None,
     )
     out = capsys.readouterr()
@@ -471,7 +471,7 @@ def test_main_fails_with_the_pr_link_in_the_summary(tmp_path: Any, capsys: pytes
     summary = tmp_path / "summary.md"
     gh = FakeGitHub(mode="failed")
     code = run_e2e.main(
-        ENV | {"GITHUB_STEP_SUMMARY": str(summary)},
+        ENV | {"GITHUB_STEP_SUMMARY": str(summary)}, [],
         github_transport=gh.transport(), service_transport=service_transport(), sleep=lambda _: None,
     )
     out = capsys.readouterr()
@@ -485,8 +485,37 @@ def test_main_fails_with_the_pr_link_in_the_summary(tmp_path: Any, capsys: pytes
 
 def test_main_rejects_bad_configuration_before_any_call(capsys: pytest.CaptureFixture[str]) -> None:
     gh = FakeGitHub()
-    assert run_e2e.main({}, github_transport=gh.transport(), service_transport=service_transport()) == 2
+    assert run_e2e.main({}, [], github_transport=gh.transport(), service_transport=service_transport()) == 2
     assert "configuration error: E2E_REPO is not set" in capsys.readouterr().err
+    assert gh.calls == []
+
+
+def test_check_token_reads_the_repository_only(capsys: pytest.CaptureFixture[str]) -> None:
+    gh = FakeGitHub()
+
+    def no_service(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("--check-token must not call the service")
+
+    code = run_e2e.main(
+        ENV, ["--check-token"], github_transport=gh.transport(), service_transport=httpx.MockTransport(no_service),
+    )
+    assert code == 0
+    assert gh.calls == [("GET", API)]
+    assert f"e2e: token check: {REPO} readable" in capsys.readouterr().out
+
+
+def test_check_token_fails_on_a_rejected_token(capsys: pytest.CaptureFixture[str]) -> None:
+    gh = FakeGitHub(fail={("GET", API): 401})
+    assert run_e2e.main(ENV, ["--check-token"], github_transport=gh.transport()) == 1
+    out = capsys.readouterr().out
+    assert "HTTP 401" in out and "renew it (checklist G8)" in out and TOKEN not in out
+    assert gh.writes() == []
+
+
+def test_unknown_arguments_are_rejected_before_any_call(capsys: pytest.CaptureFixture[str]) -> None:
+    gh = FakeGitHub()
+    assert run_e2e.main(ENV, ["--check"], github_transport=gh.transport()) == 2
+    assert "usage: run_e2e.py [--check-token]" in capsys.readouterr().err
     assert gh.calls == []
 
 

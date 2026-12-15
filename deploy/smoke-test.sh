@@ -79,11 +79,15 @@ echo "ok: root filesystem is read-only"
 
 # Clean shutdown: SIGTERM reaches Uvicorn (PID 1) and the lifespan drains the empty queue.
 docker stop -t 30 "$name" >/dev/null
-docker logs "$name" 2>&1 | grep -q '"worker queue stopped"' || fail "no 'worker queue stopped' log line after SIGTERM"
+# The logs are read once into a variable, never piped into `grep -q`: with pipefail, grep -q
+# exits at the first match and `docker logs`, still writing the lines after it, dies of
+# SIGPIPE, which fails the check although the line is there (the M9.7 deploy failure;
+# reproduced locally in 12 of 500 tries).
+logs=$(docker logs "$name" 2>&1)
+grep -qF '"worker queue stopped"' <<<"$logs" || fail "no 'worker queue stopped' log line after SIGTERM"
 echo "ok: SIGTERM drains and stops (exit code $(docker inspect -f '{{.State.ExitCode}}' "$name"))"
 
 # The throwaway secret values must never reach the logs.
-logs=$(docker logs "$name" 2>&1)
 for file in webhook-secret anthropic-api-key; do
     if grep -qF -- "$(cat "$secrets/$file")" <<<"$logs"; then
         fail "the $file value appears in the logs"

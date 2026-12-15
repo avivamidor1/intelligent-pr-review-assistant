@@ -168,6 +168,15 @@ def test_the_default_wait_is_fifteen_minutes_and_three_stable_rounds() -> None:
     assert "HTTPS_ATTEMPTS=${AVIVOPS_HTTPS_ATTEMPTS:-90}" in text
     assert "HTTPS_DELAY_S=${AVIVOPS_HTTPS_DELAY_S:-10}" in text
     assert "STABLE_ROUNDS=${AVIVOPS_STABLE_ROUNDS:-3}" in text
+    assert "HTTPS_TIMEOUT_S=${AVIVOPS_HTTPS_TIMEOUT_S:-900}" in text
+
+
+def test_the_wall_clock_limit_ends_the_wait(workload) -> None:
+    # A round can outlast its sleep (curl timeouts), so the wait is also capped in seconds.
+    run = workload("resume", FAKE_REPLICAS="0", AVIVOPS_HTTPS_TIMEOUT_S="0")
+    assert run.code == 1
+    assert run.count("healthz") == 1  # one good round, then the limit, before a stable streak
+    assert "not stable after" in run.stderr
 
 
 def test_the_first_ci_runs_404_after_a_200_doesnt_pass_the_check(workload) -> None:

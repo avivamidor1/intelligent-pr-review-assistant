@@ -16,8 +16,9 @@
 # resume  apply 60-ingress.yaml, scale to 1, wait for the rollout, then wait until the public
 #         endpoint is stable: AVIVOPS_STABLE_ROUNDS (3) rounds in a row, AVIVOPS_HTTPS_DELAY_S
 #         (10 s) apart, each with https://…/healthz → 200 **and** an unsigned webhook → 401; any
-#         other answer starts the count over. At most AVIVOPS_HTTPS_ATTEMPTS (90) rounds, ~15 min
-#         (a new Ingress took 4–5½ min). One 200 isn't enough: while a new load balancer's routing
+#         other answer starts the count over. At most AVIVOPS_HTTPS_ATTEMPTS (90) rounds and
+#         AVIVOPS_HTTPS_TIMEOUT_S (900 s) of wall-clock time, whichever comes first: a round can
+#         take longer than its 10 s when curl waits for a timeout (a new Ingress took 4–5½ min). One 200 isn't enough: while a new load balancer's routing
 #         spreads, one request can reach the pod and the next the default backend (404), as in
 #         the first CI E2E run (M9.7). Refuses when the Deployment doesn't exist.
 # pause   delete the Ingress first (traffic and LB billing stop), then scale to 0. Both are
@@ -34,6 +35,7 @@ INGRESS_FILE="$(cd "$(dirname "$0")" && pwd)/k8s/60-ingress.yaml"
 HTTPS_ATTEMPTS=${AVIVOPS_HTTPS_ATTEMPTS:-90}
 HTTPS_DELAY_S=${AVIVOPS_HTTPS_DELAY_S:-10}
 STABLE_ROUNDS=${AVIVOPS_STABLE_ROUNDS:-3}
+HTTPS_TIMEOUT_S=${AVIVOPS_HTTPS_TIMEOUT_S:-900}
 
 usage() { echo "usage: deploy/workload.sh status | resume [--dry-run] | pause [--dry-run]" >&2; exit 2; }
 log() { echo "workload: $*" >&2; }
@@ -93,6 +95,7 @@ resume)
     streak=0
     health=""
     hook=""
+    wait_started=$SECONDS
     for round in $(seq 1 "$HTTPS_ATTEMPTS"); do
         health=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$URL/healthz" 2>/dev/null || true)
         hook=""
@@ -108,6 +111,7 @@ resume)
             fi
             streak=0
         fi
+        [ $((SECONDS - wait_started)) -lt "$HTTPS_TIMEOUT_S" ] || break
         sleep "$HTTPS_DELAY_S"
     done
     [ "$streak" -ge "$STABLE_ROUNDS" ] || {

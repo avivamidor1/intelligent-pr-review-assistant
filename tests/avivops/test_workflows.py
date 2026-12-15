@@ -135,6 +135,28 @@ def test_smoke_test_is_executable_and_strict() -> None:
     assert "trap cleanup EXIT" in text
 
 
+# A reader that stops early (grep -q, grep -m, head) makes the writer die of SIGPIPE; under
+# `set -o pipefail` the pipeline then fails although the match was found. That failed the
+# smoke test of the M9.7a merge's deploy (12 of 500 tries locally).
+EARLY_EXIT_READER = re.compile(r"\|\s*(grep\s+(-\w*[qm]\w*|--quiet|--max-count)\b|head\b)")
+
+
+@pytest.mark.parametrize("script", sorted(p.name for p in (ROOT / "deploy").glob("*.sh")))
+def test_no_pipe_into_an_early_exit_reader_under_pipefail(script: str) -> None:
+    text = (ROOT / "deploy" / script).read_text(encoding="utf-8")
+    assert "set -euo pipefail" in text
+    for number, line in enumerate(text.splitlines(), start=1):
+        code = line.split("#", 1)[0]
+        if EARLY_EXIT_READER.search(code):
+            assert "|| true" in code, f"{script}:{number}: read into a variable first: {line.strip()}"
+
+
+def test_the_early_exit_pattern_catches_the_m97_line() -> None:
+    m97 = 'docker logs "$name" 2>&1 | grep -q \'"worker queue stopped"\' || fail "no line"'
+    assert EARLY_EXIT_READER.search(m97)
+    assert not EARLY_EXIT_READER.search("""grep -qF '"worker queue stopped"' <<<"$logs" || fail x""")
+
+
 # --- M8.3: base images pinned by digest, Dependabot updates -------------------------------------
 
 DEPENDABOT = ROOT / ".github" / "dependabot.yml"
@@ -325,8 +347,10 @@ def test_e2e_targets_production_and_the_test_repository(e2e: dict[str, Any]) -> 
 
 def test_every_e2e_job_authenticates_keylessly_to_our_cluster(e2e: dict[str, Any]) -> None:
     for name, job in e2e["jobs"].items():
-        uses = [s.get("uses", "").split("@")[0] for s in job["steps"]]
-        assert uses[:3] == ["actions/checkout", "google-github-actions/auth", "google-github-actions/get-gke-credentials"], name
+        uses = [s.get("uses", "").split("@")[0] for s in job["steps"] if "uses" in s]
+        assert uses[0] == "actions/checkout", name
+        auth, gke = uses.index("google-github-actions/auth"), uses.index("google-github-actions/get-gke-credentials")
+        assert auth + 1 == gke, name
         auth = _step(job, "google-github-actions/auth@")["with"]
         assert auth == {
             "project_id": "${{ env.PROJECT_ID }}",
@@ -360,13 +384,32 @@ def test_the_e2e_job_resumes_only_from_paused_then_runs_the_runner(e2e: dict[str
 
 def test_the_token_is_read_only_by_the_e2e_step_through_env(e2e: dict[str, Any]) -> None:
     text = (WORKFLOWS_DIR / "e2e.yml").read_text(encoding="utf-8")
-    assert text.count("secrets.") == 1
-    step = _step(e2e["jobs"]["e2e"], "E2E against production")
-    assert step["env"] == {"E2E_GITHUB_TOKEN": "${{ secrets.E2E_GITHUB_TOKEN }}"}
-    assert "${{" not in step["run"]
+    assert text.count("secrets.") == 2  # the free token check and the E2E, both in the e2e job
+    for prefix, run in (
+        ("Token check", "uv run --no-sync python tests/e2e/run_e2e.py --check-token"),
+        ("E2E against production", "uv run --no-sync python tests/e2e/run_e2e.py"),
+    ):
+        step = _step(e2e["jobs"]["e2e"], prefix)
+        assert step["env"] == {"E2E_GITHUB_TOKEN": "${{ secrets.E2E_GITHUB_TOKEN }}"}
+        assert step["run"] == run
     for name in WORKFLOWS:
         if name != "e2e.yml":
             assert "E2E_GITHUB_TOKEN" not in (WORKFLOWS_DIR / name).read_text(encoding="utf-8"), name
+
+
+def test_everything_that_can_fail_for_free_runs_before_the_resume(e2e: dict[str, Any]) -> None:
+    """M9.7b: a broken install, or a missing or expired token, must fail before the LB bills."""
+    steps = e2e["jobs"]["e2e"]["steps"]
+    names = [s.get("name") or s["uses"].split("@")[0] for s in steps]
+    resume = names.index("Resume (it was paused)")
+    for before in ("astral-sh/setup-uv", "Install (locked, runtime only)", "Token check (free)"):
+        assert names.index(before) < resume, before
+    assert names[-1] == "E2E against production (paid)"
+
+
+def test_the_e2e_job_has_room_for_the_whole_wait(e2e: dict[str, Any]) -> None:
+    # rollout 5 + stable-HTTPS wait 15 + two reviews 2 x 5 + setup: under the job's limit.
+    assert e2e["jobs"]["e2e"]["timeout-minutes"] >= 5 + 15 + 10 + 5
 
 
 def test_restore_always_pauses_what_was_paused(e2e: dict[str, Any]) -> None:

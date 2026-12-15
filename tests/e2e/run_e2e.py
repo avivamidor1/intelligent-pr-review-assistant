@@ -25,8 +25,12 @@ Configuration (environment): `E2E_GITHUB_TOKEN` or `E2E_GITHUB_TOKEN_FILE` (exac
 fine-grained token for the test repository only), `E2E_REPO`, `E2E_APP_CLIENT_ID`, `AVIVOPS_URL`,
 optional `E2E_REVIEW_TIMEOUT_S`, `E2E_POLL_S`, `E2E_RUN_ID` (else `GITHUB_RUN_ID`, else random).
 
+`--check-token` only checks that the token can read the test repository (one free GitHub call,
+no service call, nothing created). e2e.yml runs it before resuming the workload, so a missing or
+expired token (it expires 2027-03-15) fails before the load balancer costs anything.
+
 Output: progress lines on stdout and, in Actions, a summary in `GITHUB_STEP_SUMMARY`. Never the
-token; of a comment, only its marker. Exit 0 passed, 1 failed, 2 bad configuration.
+token; of a comment, only its marker. Exit 0 passed, 1 failed, 2 bad configuration or usage.
 """
 
 from __future__ import annotations
@@ -452,6 +456,7 @@ def summary(result: Result | None, error: str | None) -> str:
 
 def main(
     env: Mapping[str, str] | None = None,
+    argv: list[str] | None = None,
     *,
     github_transport: httpx.BaseTransport | None = None,
     service_transport: httpx.BaseTransport | None = None,
@@ -459,12 +464,18 @@ def main(
 ) -> int:
     """The command line. The transports and `sleep` are for the offline tests."""
     env = os.environ if env is None else env
+    argv = sys.argv[1:] if argv is None else argv
+    if argv not in ([], ["--check-token"]):
+        print("usage: run_e2e.py [--check-token]", file=sys.stderr)
+        return 2
     try:
         config = Config.from_env(env)
     except ConfigError as exc:
         print(f"e2e: configuration error: {exc}", file=sys.stderr)
         return 2
     say: Say = lambda line: print(f"e2e: {line}", flush=True)  # noqa: E731
+    if argv == ["--check-token"]:
+        return check_token(config, github_transport=github_transport, sleep=sleep, say=say)
     result: Result | None = None
     error: str | None = None
     with (
@@ -486,6 +497,20 @@ def main(
     if error is None:
         say("passed")
     return 1 if error else 0
+
+
+def check_token(
+    config: Config, *, github_transport: httpx.BaseTransport | None, sleep: Sleep, say: Say
+) -> int:
+    """One free call: can the token read the test repository?"""
+    with new_http_client(github_transport) as gh:
+        try:
+            Sandbox(gh, config.token, config.repo, sleep=sleep).default_branch()
+        except GitHubError as exc:
+            say(f"FAILED: the token can't read {config.repo} ({exc}); renew it (checklist G8)")
+            return 1
+    say(f"token check: {config.repo} readable")
+    return 0
 
 
 if __name__ == "__main__":
