@@ -183,3 +183,9 @@ Approved by you: the local ignored files only, and the old branches; every track
 - Each `documentation` says what fired, what to check and points to `runbook.md` (written in M10.5). **No `notificationChannels`**: the channel is attached when you create the policy (M10.3), so no address or channel ID is committed.
 - **Tests:** `test_monitoring_policies.py`, 13 offline checks: exactly these three files, enabled and documented, no channel/project/address/secret, every filter scoped to the container (and no `OR`), the log-match's severity and rate limit, the metric types, aligners, thresholds and missing-data rule, no user-defined (billable) log-based metric. Mutations caught: the namespace clause dropped, a channel added, the missing-data rule removed. **843 passed**, `ruff check .` clean.
 - **Not verified yet:** that the API accepts the files. That happens when you create them (M10.3); `gcloud alpha monitoring policies create --policy-from-file` validates on the server.
+
+### M10.3 (in progress): the first policy creation was rejected (2026-12-15)
+- **Channel:** `AvivOps email` created by you (`…/notificationChannels/17344398727356126793`, type `email`, enabled). The address isn't recorded here.
+- **Rejected:** `gcloud monitoring policies create` refused `alert-container-restarts.json` (first in the loop, which then stopped): `INVALID_ARGUMENT … evaluation_missing_data … must have a non-zero duration`. Checked afterwards: **no alert policies exist** in the project.
+- **Cause:** the API accepts `duration` only in whole minutes, and `evaluationMissingData` needs at least 60 s. M10.2 had `"0s"`, and the offline tests didn't know the rule.
+- **Fix:** `"duration": "60s"` in both metric policies (an alert at most a minute later; neither is time-critical). The test now requires a whole-minute duration of at least 60 s; `"0s"` and `"90s"` are both caught. 843 passed, `ruff check .` clean. Re-run of Step 4 pending.

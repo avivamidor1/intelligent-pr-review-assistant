@@ -19,7 +19,7 @@
         ],
         "comparison": "COMPARISON_GT",
         "thresholdValue": 0,
-        "duration": "0s",
+        "duration": "60s",
         "trigger": {
           "count": 1
         },

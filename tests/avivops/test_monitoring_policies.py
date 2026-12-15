@@ -114,5 +114,10 @@ def test_metric_policies(name: str, metric: str, aligner: str, threshold: int, p
     assert threshold_condition["trigger"] == {"count": 1}
     # Paused = no pod = no data: the incident must close instead of repeating the last value.
     assert threshold_condition["evaluationMissingData"] == "EVALUATION_MISSING_DATA_INACTIVE"
+    # The API accepts only whole minutes, and evaluationMissingData needs at least 60 s (M10.3:
+    # "0s" was rejected with INVALID_ARGUMENT when the policy was created).
+    duration = _seconds(threshold_condition["duration"])
+    assert duration % 60 == 0
+    assert duration >= 60
     # Free GKE system metrics only: no user-defined (billable) log-based metric.
     assert not threshold_condition["filter"].count("logging.googleapis.com/user/")
