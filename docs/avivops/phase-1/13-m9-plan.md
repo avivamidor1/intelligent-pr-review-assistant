@@ -93,3 +93,20 @@ Prices as recorded in M7/M8 (re-check if they look off on your bill). GCP costs 
 
 ## Out of scope
 The deferred live-path deploy (still for the certificate window); negative E2E paths that need a second account (allowlist denial) or a broken key (failure notice, already proven in M4.4); alerts, runbook, a narrower deploy identity (M10).
+
+---
+
+## Implementation notes
+
+### M9.1: the E2E runner (2026-12-15)
+`tests/e2e/run_e2e.py` as decisions 1–2; 38 offline tests in `tests/e2e/test_run_e2e.py` against a fake GitHub that plays the service's part (clean review, failure notice, degraded, fallback, a second comment, a replaced comment, nothing). Warning notices are recognised by the renderer's `> ⚠️ ` line, which model text can't produce (render.py escapes leading block characters). A failed run still reports its PR link (`E2EFailure.result`). Mutations caught: no cleanup, no author check, no warning check, a draft PR, a sweep that ignores age. `pytest` collects nothing from `run_e2e.py`. 779 passed.
+
+### M9.2: `deploy/workload.sh` (2026-12-15)
+`status | resume [--dry-run] | pause [--dry-run]` as decision 4. The HTTPS wait after a resume is 90 × 10 s = 15 min by default (the approval asked for at least ~10). `pause` attempts both the Ingress deletion and the scale, and fails if either failed; `kubectl delete` waits until the Ingress object is gone, i.e. until GKE's finalizer has removed the load balancer. 24 offline tests (fake `kubectl`/`curl`). Against the cluster (free): `status` → `paused`, image `…:1a06f28d3ca1`; `resume --dry-run` and `pause --dry-run` accepted by the server, nothing changed. 803 passed.
+- **Found while writing it:** `github-deployer` has `container.developer` but no Compute permissions, so CI can't run `gcloud compute forwarding-rules list`. `restore` relies on the Ingress deletion completing instead; M9.5 compares that with your `gcloud` reading.
+
+### M9.3: token, secret, WIF (you, 2026-12-15)
+Spend before starting: **₪40 of ₪70** this month (Billing → Reports, read by you). Everything below is free; all values are non-secret.
+- **Token (G8):** fine-grained, name `avivops-e2e`, resource owner `avivamidor1`, only `avivamidor1/avivops-sandbox`; Contents R/W, Pull requests R/W, Metadata R. **Expires 2027-03-15 06:14 UTC** (GitHub's `github-authentication-token-expiration` header). Checked with the token, read-only: the sandbox and its PRs readable (200); the only private repository it can see is the sandbox. Write access is exercised first in M9.5.
+- **Secret (A2):** environment secret `E2E_GITHUB_TOKEN` in `production` (set 2026-12-15 06:19 UTC, from the file through stdin). The repository still has **no** repository-level Actions secrets. Local copy `~/.avivops/e2e_token`, mode 600, for the M9.5 laptop run.
+- **WIF condition (C9),** read back: `assertion.repository_id == '1451926991' && assertion.ref == 'refs/heads/main' && assertion.environment == 'production' && (assertion.workflow_ref.startsWith('avivamidor1/intelligent-pr-review-assistant/.github/workflows/deploy.yml@') || assertion.workflow_ref.startsWith('avivamidor1/intelligent-pr-review-assistant/.github/workflows/e2e.yml@'))`. Provider `ACTIVE`; mapping, service account and bindings unchanged. `deploy.yml` still matches; it's next exercised by the M9 merge's deploy.
