@@ -1,6 +1,6 @@
 # AvivOps — Phase 1 documentation
 
-> Step A (initial assessment) · 2026-12-13 · **Status: architecture D1–D13 and roadmap M0–M10 approved 2026-12-13** (with the amendments recorded below).
+> Step A (initial assessment) · 2026-12-13 · **Status: architecture D1–D13 and roadmap M0–M10 approved 2026-12-13** (with the amendments recorded below). **Phase 1 complete: M0–M10 done 2026-12-15.**
 > This folder is new and separate from the engine's own docs (`docs/PLAN.md`, `docs/phases.md`), which were not modified.
 
 | Document | Content |
@@ -18,6 +18,8 @@
 | [11-m7-plan.md](11-m7-plan.md) | The M7 plan (Step B), the public-endpoint verification, pause/resume with the load balancer, and the limitations carried forward: domain, Ingress & HTTPS |
 | [12-m8-plan.md](12-m8-plan.md) | The M8 plan (Step B), implementation notes, the pre-merge checks and the limitations carried forward: CI/CD with GitHub Actions |
 | [13-m9-plan.md](13-m9-plan.md) | The M9 plan (Step B), implementation notes, the pre-merge live run and the limitations carried forward: E2E tests |
+| [14-m10-plan.md](14-m10-plan.md) | The M10 plan (Step B), the alert policies, the drills and the cleanup: operational readiness |
+| [runbook.md](runbook.md) | **Operations:** alerts, status/resume/pause, deploy and rollback, logs, common failures, secret rotation, redelivery, certificate and token renewal |
 
 ---
 
@@ -71,7 +73,7 @@ Only the first two block anything; the rest have a default.
 | Q4 | ~~Accept assumptions 1–6?~~ **Approved**, with assumption 2 amended (partner + allowlist). | M2–M4 | — |
 | Q5 | ~~Repository-context strategy (D6)~~ **Decided: Option B.** M1.6 (paid comparison) **skipped**; M1 stays fully offline. | M1 | — |
 
-## Current status (2026-12-15)
+## Current status (2026-12-15): Phase 1 complete
 - ✅ **M0 done:** baseline restored (158 tests pass), `.DS_Store` ignored, PLAN.md §16 addendum, `ruff` in the dev group.
 - ✅ **M1 done** ([05-m1-plan.md](05-m1-plan.md)): the project context is a per-review input (M1.1), a generic default context (M1.2), the repository-context builder (M1.3), the GitHub PR adapter (M1.4) and the PR comment renderer (M1.5), all offline and tested. M1.6 skipped.
 - ✅ **M2 done** ([06-m2-plan.md](06-m2-plan.md)): FastAPI service (`uv run uvicorn avivops.app:app`) with validated env settings and JSON logs (M2.1), webhook size/signature/header checks (M2.2), event filter and the deny-by-default account allowlist on `repository.owner.id` (M2.3), delivery dedupe and the `JobQueue` seam with a recording stub (M2.4). New runtime dependencies: `fastapi`, `uvicorn`; dev: `httpx2`. 351 offline tests pass.
@@ -85,7 +87,8 @@ Only the first two block anything; the rest have a default.
 - **Deploys happen by merging to `main`**; the cluster now runs images tagged with the merge commit (currently `6c7380859dd3`, paused).
 - ✅ **M9 done** ([13-m9-plan.md](13-m9-plan.md)): **the first full CI run passed on 2026-12-15** (deploy `5aa1878` → automatic E2E on sandbox PR #7, both reviews `full` in ~11 s, paused again with no LB left). Getting there: the first CI E2E run after the merge (M9.7) failed safely at the resume check (a 404 from the new load balancer's default backend) and `restore` paused again; **M9.7a** makes `workload.sh resume` wait for 3 stable rounds; **M9.7b** fixes a race in the smoke test that failed the next deploy, and moves the install and a free token check before the resume. Built: the E2E runner `tests/e2e/run_e2e.py` (paid, not collected by pytest; its logic tested offline) (M9.1); `deploy/workload.sh status|resume|pause` (M9.2); a fine-grained token for `avivops-sandbox` only as the `production` environment secret, **expiring 2027-03-15**, and the WIF condition widened to `e2e.yml` (M9.3, you); `e2e.yml` after every successful deploy and on demand, never on PRs, keeping the paused or live state with an `always()` restore job (M9.4); a live run from the laptop on sandbox PR #6, both reviews `full` in ~11 s (M9.5); after the merge, the resume check (M9.7a), the smoke-test race and free checks before the resume (M9.7b). No new dependencies. 830 offline tests pass. All M9 live runs together cost ≈ $0.05. External items G8 and A2 done.
 - **Resume and pause are now `deploy/workload.sh resume` / `pause`** (the same commands as before, in a tested script). **Every deploy is followed by an E2E run** (≈ $0.03, ~10 min of LB if paused), which ends in the state it found.
-- Next: **M10**, operational readiness (Step B planning). From about 2026-12-29: resume for the certificate renewal and run the deferred live deploy then. **Before 2027-03-15:** renew the E2E token (checklist G8).
+- ✅ **M10 done** ([14-m10-plan.md](14-m10-plan.md)): repository cleanup (local leftovers and the 13 merged milestone branches; every tracked file kept; M10.1); three Cloud Monitoring alert policies as files in `deploy/monitoring/` with offline tests (M10.2): `avivops-error-logged` (log-match on ERROR), `avivops-container-restarts`, `avivops-left-running` (pod up > 3 h, i.e. the LB left up); an email channel and the policies created by you, the ₪70 budget's alerts checked (M10.3); a fire drill (email received; a new log-based policy needed some minutes before it evaluated entries) and a rollback rehearsal on the paused path (M10.4); the [runbook](runbook.md) (M10.5); the main README rewritten around the current architecture with a Mermaid diagram (M10.6). **Skipped by you:** the Anthropic spend limit (for now) and the Phase 2 backlog file. Alerting is free (Google's charges start no earlier than 2027-09-01). 843 offline tests pass.
+- **Phase 1 is complete.** Open dates, all in the [runbook](runbook.md#dates): **from 2026-12-29**, resume for the certificate renewal (expiry 2027-01-28) and run the deferred live-path deploy and a live rollback then; **before 2027-03-15**, renew the E2E token (checklist G8). Possible later work: [02-architecture.md §9](02-architecture.md#9-phase-1-vs-future-extensions).
 
 ## Git and session workflow (from M2 on, decided 2026-12-14)
 - **One branch per milestone**, cut from an up-to-date `main` (e.g. `avivops/m2-webhook-service`).

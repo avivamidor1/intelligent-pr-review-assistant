@@ -1,6 +1,6 @@
 # 14 — M10 plan (Step B): operational readiness & Phase 2 backlog
 
-> Written 2026-12-15 · **Status: approved 2026-12-15**, decisions 1–9 as written. Cleanup: the local ignored files (`workflow.png`, root `__pycache__/`, `.DS_Store` ×3) deleted; every tracked file kept; the 13 old milestone branches deleted locally and on GitHub once each PR was verified merged (M10.1).
+> Written 2026-12-15 · **Status: done 2026-12-15 (M10.0–M10.7); Phase 1 complete.** Approved 2026-12-15, decisions 1–9 as written; later changes by you: the Anthropic spend limit skipped for now (M10.3), and **decision 8, the Phase 2 backlog, dropped** (M10.7): Phase 1 closes without it, and architecture §9 remains the list of future extensions. Cleanup: the local ignored files (`workflow.png`, root `__pycache__/`, `.DS_Store` ×3) deleted; every tracked file kept; the 13 old milestone branches deleted locally and on GitHub once each PR was verified merged (M10.1).
 > Branch: `avivops/m10-ops` (from `main` at `37d0b1f`).
 
 ## Goal
@@ -60,7 +60,7 @@ Deliverables: alert policies kept as files in the repository with offline tests,
    - links to `docs/avivops/phase-1/` and the runbook.
    **Kept:** the CLI usage that still works (I re-check each command), the engine's graph diagram, and its design, limitations and AI-tools sections, shortened where they repeat `docs/PLAN.md`. Changing the README doesn't trigger a deploy (it isn't in `deploy.yml`'s paths).
 
-8. **Phase 2 backlog (M10.4): `docs/avivops/phase-2-backlog.md`**, ordered, each item with why, its rough cost and its trigger. Items:
+8. *(Dropped in M10.7, your decision: Phase 1 closes without a backlog file.)* **Phase 2 backlog (M10.4): `docs/avivops/phase-2-backlog.md`**, ordered, each item with why, its rough cost and its trigger. Items:
    - a durable queue (Pub/Sub or Cloud Tasks) and a separate worker;
    - a database (installations, jobs, history);
    - multiple replicas and zero-downtime deploys;
@@ -172,7 +172,7 @@ Approved by you: the local ignored files only, and the old branches; every track
 
   The PRs keep their commits and history on GitHub. **Left as is:** `origin/dependabot/docker/astral-sh/uv-0.13.15` (not in the approved 13).
 - **Doc consistency:** `02-architecture.md`'s header no longer says "not yet approved, not yet implemented". `pyproject.toml`'s description is unchanged (optional; it would trigger a deploy).
-- Not added: the optional `requirements.txt` drift test (not approved); it stays in the backlog.
+- Not added: the optional `requirements.txt` drift test (not approved).
 
 ### M10.2: alert policy files (2026-12-15)
 `deploy/monitoring/alert-error-logged.json`, `alert-container-restarts.json`, `alert-left-running.json`, in the Monitoring API's `AlertPolicy` format (field names checked against Google's log-based alerting docs and the `alertPolicies` reference today):
@@ -202,7 +202,7 @@ Approved by you: the local ignored files only, and the old branches; every track
 
   The project has exactly these 3 policies, all enabled, each linked to the one channel `AvivOps email` (type `email`, enabled).
 - **Budget:** you checked the ₪70 budget's alert rules in the console and confirmed they're in place. This month's spend figure wasn't recorded; the last recorded figure is ₪40 (M9.3).
-- **Anthropic spend limit and alert: skipped for now** (your choice). Until it's set, a runaway Anthropic bill is caught only by Anthropic's own billing emails, not by the GCP budget. Carried into the runbook and the backlog.
+- **Anthropic spend limit and alert: skipped for now** (your choice). Until it's set, a runaway Anthropic bill is caught only by Anthropic's own billing emails, not by the GCP budget. Carried into the runbook.
 - **Not verified yet:** that an alert actually sends an email. That's the M10.4 fire drill.
 
 ### M10.4: drills (you ran them, I verified read-only; 2026-12-15, UTC)
@@ -252,7 +252,7 @@ It links to `deploy/k8s/README.md` instead of repeating it, and notes that Anthr
 - pause/resume and running costs;
 - security and data processors;
 - service limitations;
-- links to `docs/avivops/phase-1/`, the runbook and the backlog.
+- links to `docs/avivops/phase-1/` and the runbook.
 
 **Kept:**
 - the CLI usage, exit codes and measured cost;
@@ -266,3 +266,28 @@ Development now also covers the service locally, the E2E by hand and the CI chec
   - `ANTHROPIC_API_KEY=` (empty, so `.env` can't refill it) → exit 1 before any API call, nothing written.
 - **Diagrams:** both render through mermaid.ink (as `graph.py` does). The new one is top-to-bottom: left-to-right was a 1600×230 strip. Inside the pod, Mermaid ignores `direction LR` because links cross the subgraph's border, so it's tall but legible.
 - **Links:** all resolve except `docs/avivops/phase-2-backlog.md`, written in M10.7. The README isn't in `deploy.yml`'s paths, so it doesn't deploy by itself. 843 passed, `ruff check .` clean.
+
+### M10.7: Phase 1 complete, docs and PR (2026-12-15)
+- **The Phase 2 backlog was dropped** (your decision). Its README link now points to [architecture §9](02-architecture.md#9-phase-1-vs-future-extensions); the runbook had none. Earlier mentions in the plans stay as history.
+- **Docs marked complete:**
+  - the phase README (status, M10, this file and the runbook in the table, the open dates);
+  - roadmap M10 (as built; the acceptance criteria as met; two rows in the testing table);
+  - architecture: header, D11 as built, §5 (`deploy/monitoring/`, `runbook.md`);
+  - checklist: C2 re-checked, **C10 done**, the Anthropic spend limit **not set**, the uptime check not used;
+  - `deploy/k8s/README.md`: runbook and monitoring pointers, the rollback link.
+- **After the merge (M10.8):** the PR changes `deploy/` (`monitoring/`, `k8s/README.md`), so the merge starts `deploy.yml` (an image of the same code; `deploy.sh` keeps the paused state) and then the automatic E2E (≈ $0.03).
+
+### Carried forward from M10 (Phase 1 closes with these open)
+- **From 2026-12-29, before 2027-01-28:**
+  - resume for the **certificate renewal**;
+  - the **live-path deploy** (open since M8);
+  - a **live rollback** (`rollout undo`).
+- **Before 2027-03-15:** renew the **E2E token** (runbook, checklist G8).
+- **Anthropic spend limit and alert:** not set. The GCP budget doesn't cover it.
+- **New log-based policies need some minutes** before they evaluate entries (M10.4). Wait ~15 min after creating or editing one.
+- **Alerting pricing:** re-check from 2027-09-01, Google's earliest date for charges.
+- **Still open from M9:**
+  - `restore` on a cancelled run has not been observed live;
+  - `deploy.sh`'s live path still uses a single HTTPS check;
+  - the shared concurrency group lets a manual E2E replace a waiting deploy;
+  - the live E2E covers only the happy path.

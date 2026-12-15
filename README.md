@@ -93,7 +93,7 @@ A ₪70/month GCP budget alerts by email; three Cloud Monitoring alerts email on
 - **One replica, in-memory queue:** a restart loses queued reviews, and webhooks sent while paused or during a deploy are lost; redeliver them or push again.
 - **Paused by default:** reviews happen only while the workload is live.
 - **The allowlist decides who gets reviews**; the App is installable by anyone but reviews nothing for other accounts.
-- One environment (production) plus a sandbox repository; no staging, no Terraform. The next steps are in the [Phase 2 backlog](docs/avivops/phase-2-backlog.md).
+- One environment (production) plus a sandbox repository; no staging, no Terraform. What a later phase could add is in [architecture §9](docs/avivops/phase-1/02-architecture.md#9-phase-1-vs-future-extensions).
 
 ## The CLI
 

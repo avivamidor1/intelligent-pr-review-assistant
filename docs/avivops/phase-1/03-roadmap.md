@@ -37,7 +37,7 @@ flowchart LR
 | M7 | Domain, Ingress & HTTPS | ✅ ([11-m7-plan.md](11-m7-plan.md)) | DNS record in Cloud DNS, static IP |
 | M8 | CI/CD with GitHub Actions | ✅ ([12-m8-plan.md](12-m8-plan.md); live-path deploy test deferred) | Workload Identity Federation |
 | M9 | E2E tests | ✅ ([13-m9-plan.md](13-m9-plan.md); first full CI run passed 2026-12-15) | Test-repo token as a `production` environment secret |
-| M10 | Operational readiness & Phase 2 backlog | ⬜ | Budget alert, alerting channel |
+| M10 | Operational readiness | ✅ ([14-m10-plan.md](14-m10-plan.md); the Phase 2 backlog dropped) | Budget alert, alerting channel |
 
 M1 and M2 are independent and can be done in either order. M5 (Dockerfile) technically only needs M2, but building it after M4 avoids re-doing it.
 
@@ -229,14 +229,25 @@ M1 and M2 are independent and can be done in either order. M5 (Dockerfile) techn
 
 ## M10 — Operational readiness & Phase 2 backlog
 
+> ✅ **Done 2026-12-15. Phase 1 is complete.**
+
 - **Objective:** you can tell when it's broken and know what to do.
 - **Tasks:**
+  - *As built (numbering follows [14-m10-plan.md](14-m10-plan.md); M10.0 was the plan):*
+  - ✅ **M10.1** *(done 2026-12-15)* Cleanup: the local leftovers (`workflow.png`, root `__pycache__/`, `.DS_Store`) deleted; the 13 merged milestone branches deleted locally and on GitHub after checking each PR; every tracked file kept (`code_review_output.json`, `pr_input.json`, `analyze_pr.py`, `requirements.txt`, `docs/phases.md`, `langfuse/`).
+  - ✅ **M10.2** *(done 2026-12-15)* `deploy/monitoring/alert-*.json` + offline tests: `avivops-error-logged` (log-match, `severity>=ERROR`, 1 email per 30 min), `avivops-container-restarts` (restart count up in 15 min), `avivops-left-running` (uptime > 3 h). "No successful job in 24 h" dropped (paused by default, nothing arrives).
+  - ✅ **M10.3** *(you, done 2026-12-15)* Email channel and the three policies created (the API required a 60 s `duration` with `evaluationMissingData`, fixed in M10.3a); the ₪70 budget's alerts checked. **Skipped:** the Anthropic spend limit, for now.
+  - ✅ **M10.4** *(done 2026-12-15)* Fire drill: a synthetic ERROR entry → email (a second try; the first came 3 min after the policy was created and opened no alert). Rollback rehearsed on the paused path: `deploy.sh` to `59461e6c75ad` and back to `5aa1878e9eb2`.
+  - ✅ **M10.5** *(done 2026-12-15)* [`runbook.md`](runbook.md).
+  - ✅ **M10.6** *(done 2026-12-15)* Main README: the current architecture (Mermaid), CI/CD, E2E, pause/resume, costs, the CLI.
+  - ✅ **M10.7** *(done 2026-12-15)* Phase docs marked complete, PR. **The Phase 2 backlog was dropped** (your decision); architecture §9 lists the future extensions.
+  - *Original task text:*
   - **M10.1** Log-based alerts: job failures > N in 15 min; no successful job in 24 h while deliveries arrive; pod restarts.
   - **M10.2** Billing budget alert (GCP) and spend limit/alert in the Anthropic Console.
   - **M10.3** `docs/avivops/phase-1/runbook.md`: deploy, rollback (`kubectl rollout undo`), rotate secrets, redeliver webhooks, read logs, common failures.
   - **M10.4** Update README (service mode, data processors, limitations) and write the Phase 2 backlog (durable queue, DB, multi-replica, public App, Check Runs, Terraform, staging).
 - **Dependencies:** M9.
-- **Acceptance criteria:** a forced failure (e.g. wrong Anthropic key in a test deployment) triggers an alert; rollback rehearsed once.
+- **Acceptance criteria:** a forced failure (e.g. wrong Anthropic key in a test deployment) triggers an alert; rollback rehearsed once. *As met:* a synthetic ERROR entry triggered the email alert (no second environment for a real broken key); the rollback was rehearsed on the paused path.
 - **Testing:** fire drills.
 
 ---
@@ -251,3 +262,5 @@ M1 and M2 are independent and can be done in either order. M5 (Dockerfile) techn
 | Deployment verification | rollout status (readiness = `/healthz`) and the image check; HTTPS `/healthz` 200 + unsigned webhook 401 when live (`deploy/deploy.sh`) | deploy workflow | No |
 | E2E | real PR in test repo → one App comment for the head SHA, updated in place on the next push; resume/pause around it (`e2e.yml`, `tests/e2e/run_e2e.py`) | after every successful deploy (`workflow_run`) / manual; never on PRs | Yes (≈ $0.03 a run) |
 | E2E runner logic, `workload.sh` | offline: fake GitHub, fake kubectl/curl | CI on every PR | No |
+| Alert policies | offline: the files in `deploy/monitoring/` (scope, thresholds, no channel or address) | CI on every PR | No |
+| Alerting end to end | a synthetic ERROR log entry → email (runbook "Fire drill") | by hand | No |

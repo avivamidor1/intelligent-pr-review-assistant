@@ -1,6 +1,6 @@
 # 02 — Phase 1 Architecture Proposal
 
-> AvivOps Phase 1 · Step A · **approved 2026-12-13 and implemented in M0–M9**; the "As built" notes in the decisions record where the implementation refined the proposal.
+> AvivOps Phase 1 · Step A · **approved 2026-12-13 and implemented in M0–M10 (Phase 1 complete, 2026-12-15)**; the "As built" notes in the decisions record where the implementation refined the proposal.
 
 Guiding idea: **wrap, don't rewrite.** The review engine (`agent_workflow`) is already a well-tested library behind one call, `build_graph().invoke({"raw_pr": …})`. Phase 1 adds a thin, single-container web service around it that speaks GitHub on one side and calls the engine on the other.
 
@@ -176,7 +176,7 @@ Each decision answers: problem · why needed · alternatives · why this option 
 - **Why:** read `.avivops/context.md` from the **base** branch (so a PR cannot inject its own "context"), fall back to a short generic default. The file uses the same format as today's `project_context.md` (`## Core paths` + convention sections), so the engine logic is unchanged. Size-bounded.
 - **Engine change:** `project_context` becomes an optional graph input (see 01-assessment §2). Requires a PLAN.md update.
 - **Phase:** 1 (file + default). Richer repo context (read-repo-file tools, code search) deferred.
-- **Decision 2026-12-13: Option B (layered, bounded auto-context)**, analysis in [05-m1-plan.md](05-m1-plan.md#repository-context-and-review-quality-d6). `.avivops/context.md` if present; otherwise a context assembled from the first AI-instruction file (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursorrules`), `CONTRIBUTING.md`, `README.md` (truncated), one manifest and the top-level file tree, all from the base branch, capped at ~24,000 characters, with the sources listed in the PR comment. No guessed core paths. The context is treated as untrusted reference data (implemented in M1.1).
+- **Decision 2026-12-13: Option B (layered, bounded auto-context)**, analysis in [05-m1-plan.md](05-m1-plan.md#part-1--repository-context-and-review-quality-d6). `.avivops/context.md` if present; otherwise a context assembled from the first AI-instruction file (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md`, `.cursorrules`), `CONTRIBUTING.md`, `README.md` (truncated), one manifest and the top-level file tree, all from the base branch, capped at ~24,000 characters, with the sources listed in the PR comment. No guessed core paths. The context is treated as untrusted reference data (implemented in M1.1).
 
 ### D7 — GKE Autopilot, one regional cluster, one Deployment with 1 replica
 
@@ -223,6 +223,7 @@ Each decision answers: problem · why needed · alternatives · why this option 
 - **Alternatives:** Prometheus + Grafana (another stack to run); OpenTelemetry tracing to Cloud Trace (useful later); Langfuse in production (it holds full diffs — a data-handling decision, not a default).
 - **Why:** GKE ships container stdout to Cloud Logging automatically. JSON logs with `delivery_id`, `installation_id`, `repo`, `pr`, `head_sha`, `job_id`, `route`, `risk_level`, `duration_ms`, `llm_cost_usd`, `outcome`. Log-based metrics/alerts can be built on them without new services. **Never** log diffs, PR bodies, tokens or keys.
 - **Phase:** logs in 1; one or two log-based alerts in the operational milestone; metrics/tracing deferred.
+- **As built (M10):** three Cloud Monitoring alert policies, kept as files in `deploy/monitoring/` and emailing one channel: `avivops-error-logged` (a log-match on `severity>=ERROR` from the container, at most one email per 30 min), `avivops-container-restarts` (GKE's restart count) and `avivops-left-running` (container uptime > 3 h, i.e. the LB was left up). Free GKE system metrics and a log-match condition only; no user-defined log-based metric. Proven with a synthetic ERROR entry. Operations: [runbook.md](runbook.md). Details: [14-m10-plan.md](14-m10-plan.md).
 
 ### D12 — GitHub client: `httpx` + `PyJWT[crypto]`, no GitHub SDK
 
@@ -275,7 +276,8 @@ deploy/deploy.sh                 # NEW: state-preserving deploy, run by deploy.y
 deploy/artifact-registry-cleanup.json  # NEW: AR cleanup policy, applied by hand (M8.4)
 .github/workflows/e2e.yml        # NEW: state → resume if paused → E2E → restore, after deploy / on demand (M9.4)
 deploy/workload.sh               # NEW: status / resume / pause, run by e2e.yml or by hand (M9.2)
-docs/avivops/phase-1/            # THIS documentation
+deploy/monitoring/               # NEW: alert-*.json, Cloud Monitoring alert policies, created by hand (M10.2)
+docs/avivops/phase-1/            # THIS documentation (+ runbook.md, M10.5)
 ```
 
 Why `src/avivops` as a separate package: it keeps the engine free of web/GitHub concerns (the CLI and the service are two front-ends to the same library) and makes the dependency direction one-way: `avivops → agent_workflow`, never the reverse.
