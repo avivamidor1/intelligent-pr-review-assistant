@@ -1,0 +1,152 @@
+# E2E (M9.4, docs/avivops/phase-1/13-m9-plan.md decisions 3, 5–8): prove the deployed service
+# reviews a real PR in the test repository (tests/e2e/run_e2e.py). **Paid**: two simple-path
+# reviews (~$0.02 of Anthropic usage) plus ~10–15 min of load balancer and pod if it was paused.
+# Never on pull requests: after every successful deploy, and on demand.
+#
+# It keeps the paused or live state, like deploy.sh:
+#   state    reads the workload (deploy/workload.sh status); only `paused` or `live` go on.
+#   e2e      resumes if paused (HTTPS wait up to 15 min), then runs the E2E.
+#   restore  if it was paused, pauses again. A separate job with always(), so it also runs when
+#            the e2e job fails, times out or is cancelled.
+# Google access through Workload Identity Federation as github-deployer; the provider admits
+# this workflow only on main in the production environment (M9.3). The test-repository token is
+# a production environment secret, read only by the E2E step.
+name: e2e
+
+on:
+  workflow_run:
+    workflows: [deploy]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# The same group as deploy.yml: an E2E never overlaps a deploy, and neither is cancelled midway.
+# (GitHub keeps one pending run per group: a manual E2E queued behind a running one replaces a
+# waiting deploy, which then needs a re-run. queue: max isn't used, as in deploy.yml.)
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+# Not secret (as in deploy.yml); the App's client ID and the URL are also in the manifests.
+env:
+  PROJECT_ID: aviv-517610
+  REGION: us-central1
+  CLUSTER: avivops
+  WIF_PROVIDER: projects/936912439652/locations/global/workloadIdentityPools/github/providers/github-actions
+  DEPLOY_SA: github-deployer@aviv-517610.iam.gserviceaccount.com
+  AVIVOPS_URL: https://api.avivops.com
+  E2E_REPO: avivamidor1/avivops-sandbox
+  E2E_APP_CLIENT_ID: Iv23linHMZIiCHxJJEho
+
+jobs:
+  state:
+    name: state
+    # After a deploy only if it succeeded; on demand always.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: production
+    permissions:
+      contents: read
+      id-token: write # the OIDC token for Workload Identity Federation
+    outputs:
+      state: ${{ steps.read.outputs.state }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Authenticate to Google Cloud (WIF through the deploy service account)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+      - name: GKE credentials
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3.0.0
+        with:
+          cluster_name: ${{ env.CLUSTER }}
+          location: ${{ env.REGION }}
+          project_id: ${{ env.PROJECT_ID }}
+      - name: Read the workload state
+        id: read
+        run: |
+          state=$(deploy/workload.sh status)
+          echo "state=$state" >>"$GITHUB_OUTPUT"
+          case "$state" in
+              paused | live) ;;
+              *) echo "::error::workload is '$state'; the E2E runs only from paused or live"; exit 1 ;;
+          esac
+
+  e2e:
+    name: e2e
+    needs: state
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Authenticate to Google Cloud (WIF through the deploy service account)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+      - name: GKE credentials
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3.0.0
+        with:
+          cluster_name: ${{ env.CLUSTER }}
+          location: ${{ env.REGION }}
+          project_id: ${{ env.PROJECT_ID }}
+      - name: Resume (it was paused)
+        if: needs.state.outputs.state == 'paused'
+        run: deploy/workload.sh resume
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15" # same uv as the Dockerfile
+          enable-cache: true
+      - name: Install (locked, runtime only)
+        run: uv sync --frozen --no-dev
+      - name: E2E against production (paid)
+        env:
+          E2E_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
+        run: uv run --no-sync python tests/e2e/run_e2e.py
+
+  restore:
+    name: restore
+    needs: [state, e2e]
+    # Whatever happened to the e2e job, as long as the state was read.
+    if: always() && needs.state.result == 'success' && needs.state.outputs.state == 'paused'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Authenticate to Google Cloud (WIF through the deploy service account)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: ${{ env.WIF_PROVIDER }}
+          service_account: ${{ env.DEPLOY_SA }}
+      - name: GKE credentials
+        uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3.0.0
+        with:
+          cluster_name: ${{ env.CLUSTER }}
+          location: ${{ env.REGION }}
+          project_id: ${{ env.PROJECT_ID }}
+      - name: Pause again (it was paused)
+        run: |
+          deploy/workload.sh pause
+          state=$(deploy/workload.sh status)
+          [ "$state" = paused ] || { echo "::error::still '$state' after the pause"; exit 1; }

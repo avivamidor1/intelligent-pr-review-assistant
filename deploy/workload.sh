@@ -67,6 +67,7 @@ status)
     image=""
     [ "$state" = absent ] || image=$(kubectl -n "$NAMESPACE" get deployment "$NAME" -o jsonpath='{.spec.template.spec.containers[0].image}')
     log "replicas=${replicas:-none} ingress=${ingress:-none} image=${image:-none} → $state"
+    summary "Workload: **$state**, image \`${image:-none}\`"
     echo "$state"
     ;;
 

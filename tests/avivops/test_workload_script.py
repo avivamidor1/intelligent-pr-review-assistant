@@ -123,6 +123,7 @@ def test_status_prints_one_word_and_changes_nothing(workload, state: dict[str, s
     assert run.changes() == [] and run.curls == []
     if expected != "absent":
         assert f"image={IMAGE}" in run.stderr
+        assert run.summary == f"Workload: **{expected}**, image `{IMAGE}`\n"
 
 
 # ---------------------------------------------------------------------------
