@@ -5,7 +5,8 @@
 #
 # It keeps the paused or live state, like deploy.sh:
 #   state    reads the workload (deploy/workload.sh status); only `paused` or `live` go on.
-#   e2e      resumes if paused (HTTPS wait up to 15 min), then runs the E2E.
+#   e2e      installs and checks the token (free), resumes if paused (stable-HTTPS wait up to
+#            15 min), then runs the E2E.
 #   restore  if it was paused, pauses again. A separate job with always(), so it also runs when
 #            the e2e job fails, times out or is cancelled.
 # Google access through Workload Identity Federation as github-deployer; the provider admits
@@ -83,7 +84,8 @@ jobs:
     name: e2e
     needs: state
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Rollout (≤ 5 min) + the stable-HTTPS wait (≤ 15 min) + the E2E (≤ 2 × 5 min) + setup.
+    timeout-minutes: 45
     environment: production
     permissions:
       contents: read
@@ -92,6 +94,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Everything that can fail for free goes before the resume, which starts the LB's billing.
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.15" # same uv as the Dockerfile
+          enable-cache: true
+      - name: Install (locked, runtime only)
+        run: uv sync --frozen --no-dev
+      - name: Token check (free)
+        env:
+          E2E_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}
+        run: uv run --no-sync python tests/e2e/run_e2e.py --check-token
       - name: Authenticate to Google Cloud (WIF through the deploy service account)
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
@@ -107,12 +120,6 @@ jobs:
       - name: Resume (it was paused)
         if: needs.state.outputs.state == 'paused'
         run: deploy/workload.sh resume
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.15" # same uv as the Dockerfile
-          enable-cache: true
-      - name: Install (locked, runtime only)
-        run: uv sync --frozen --no-dev
       - name: E2E against production (paid)
         env:
           E2E_GITHUB_TOKEN: ${{ secrets.E2E_GITHUB_TOKEN }}

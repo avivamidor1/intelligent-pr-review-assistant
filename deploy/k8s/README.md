@@ -49,7 +49,7 @@ When a `deploy.yml` run on `main` succeeds, `.github/workflows/e2e.yml` starts (
 
 | State before | What the E2E does | State after | Cost |
 |---|---|---|---|
-| **Paused** | `deploy/workload.sh resume` (HTTPS ~4–5½ min; waits up to 15 for 3 rounds in a row of `/healthz` 200 + unsigned webhook 401), the E2E, then the separate `restore` job runs `deploy/workload.sh pause`, **also when the E2E fails, times out or is cancelled** | paused | ~10 min of LB + pod ≈ $0.007, plus two reviews ≈ $0.02 (Anthropic) |
+| **Paused** | a free token check (`run_e2e.py --check-token`: a missing or expired token fails here, before any cost), `deploy/workload.sh resume` (HTTPS ~4–5½ min; waits up to 15 for 3 rounds in a row of `/healthz` 200 + unsigned webhook 401), the E2E, then the separate `restore` job runs `deploy/workload.sh pause`, **also when the E2E fails, times out or is cancelled** | paused | ~10 min of LB + pod ≈ $0.007, plus two reviews ≈ $0.02 (Anthropic) |
 | **Live** | the E2E only | live | two reviews ≈ $0.02 |
 | *Short break* / no Deployment | fails at once, changes nothing | unchanged | — |
 
