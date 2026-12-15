@@ -215,13 +215,19 @@ def test_ci_gates_the_deploy(deploy: dict[str, Any]) -> None:
     assert deploy["jobs"]["deploy"]["needs"] == "ci"
 
 
-def test_only_the_deploy_job_gets_an_oidc_token_in_production(deploy: dict[str, Any]) -> None:
-    job = deploy["jobs"]["deploy"]
-    assert job["environment"] == "production"  # the WIF condition requires it (M8.4)
-    assert job["permissions"] == {"contents": "read", "id-token": "write"}
+# The only jobs that may request an OIDC token (the WIF condition admits deploy.yml and, since
+# M9.3, e2e.yml, on main in production).
+OIDC_JOBS = {("deploy.yml", "deploy"), ("e2e.yml", "state"), ("e2e.yml", "e2e"), ("e2e.yml", "restore")}
+
+
+def test_only_the_deploy_and_e2e_jobs_get_an_oidc_token_in_production() -> None:
+    for name, job_name in OIDC_JOBS:
+        job = WORKFLOWS[name]["jobs"][job_name]
+        assert job["environment"] == "production"  # the WIF condition requires it (M8.4)
+        assert job["permissions"] == {"contents": "read", "id-token": "write"}
     for name, workflow in WORKFLOWS.items():
         for job_name, other in workflow["jobs"].items():
-            if (name, job_name) != ("deploy.yml", "deploy"):
+            if (name, job_name) not in OIDC_JOBS:
                 assert "id-token" not in other.get("permissions", {}), f"{name}: {job_name}"
 
 
@@ -278,3 +284,104 @@ def test_gke_credentials_target_our_cluster(deploy: dict[str, Any]) -> None:
         "us-central1",
         "aviv-517610",
     )
+
+
+# ---------------------------------------------------------------------------
+# e2e.yml (M9.4, docs/avivops/phase-1/13-m9-plan.md decisions 3, 5–8)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def e2e() -> dict[str, Any]:
+    return WORKFLOWS["e2e.yml"]
+
+
+def _runs(job: dict[str, Any]) -> list[str]:
+    return [s.get("run", "") for s in job["steps"]]
+
+
+def test_e2e_runs_after_a_deploy_on_main_and_on_demand_never_on_prs(e2e: dict[str, Any]) -> None:
+    triggers = _triggers(e2e)
+    assert set(triggers) == {"workflow_run", "workflow_dispatch"}  # no pull_request: no paid calls on PRs
+    assert triggers["workflow_run"] == {"workflows": ["deploy"], "types": ["completed"], "branches": ["main"]}
+    assert WORKFLOWS["deploy.yml"]["name"] == "deploy"
+    assert e2e["jobs"]["state"]["if"] == (
+        "github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'"
+    )
+
+
+def test_e2e_never_overlaps_a_deploy(e2e: dict[str, Any]) -> None:
+    assert e2e["concurrency"] == WORKFLOWS["deploy.yml"]["concurrency"]
+
+
+def test_e2e_targets_production_and_the_test_repository(e2e: dict[str, Any]) -> None:
+    deploy_env = WORKFLOWS["deploy.yml"]["env"]
+    for key in ("PROJECT_ID", "REGION", "CLUSTER", "WIF_PROVIDER", "DEPLOY_SA", "AVIVOPS_URL"):
+        assert e2e["env"][key] == deploy_env[key], key
+    manifest = (ROOT / "deploy" / "k8s" / "30-deployment.yaml").read_text(encoding="utf-8")
+    assert f'value: "{e2e["env"]["E2E_APP_CLIENT_ID"]}"' in manifest  # the App the service runs as
+    assert e2e["env"]["E2E_REPO"] == "avivamidor1/avivops-sandbox"
+
+
+def test_every_e2e_job_authenticates_keylessly_to_our_cluster(e2e: dict[str, Any]) -> None:
+    for name, job in e2e["jobs"].items():
+        uses = [s.get("uses", "").split("@")[0] for s in job["steps"]]
+        assert uses[:3] == ["actions/checkout", "google-github-actions/auth", "google-github-actions/get-gke-credentials"], name
+        auth = _step(job, "google-github-actions/auth@")["with"]
+        assert auth == {
+            "project_id": "${{ env.PROJECT_ID }}",
+            "workload_identity_provider": "${{ env.WIF_PROVIDER }}",
+            "service_account": "${{ env.DEPLOY_SA }}",
+        }, name
+        assert not any("kubectl" in r or "gcloud" in r for r in _runs(job)), name  # only through the scripts
+
+
+def test_the_state_job_only_reads_and_lets_only_paused_or_live_through(e2e: dict[str, Any]) -> None:
+    job = e2e["jobs"]["state"]
+    assert job["outputs"] == {"state": "${{ steps.read.outputs.state }}"}
+    run = _step(job, "Read the workload state")["run"]
+    assert "deploy/workload.sh status" in run and "paused | live) ;;" in run and "exit 1" in run
+    assert "resume" not in run and "pause\n" not in run
+
+
+def test_the_e2e_job_resumes_only_from_paused_then_runs_the_runner(e2e: dict[str, Any]) -> None:
+    job = e2e["jobs"]["e2e"]
+    assert job["needs"] == "state"
+    resume = _step(job, "Resume")
+    assert resume["if"] == "needs.state.outputs.state == 'paused'"
+    assert resume["run"] == "deploy/workload.sh resume"  # never --dry-run, never deploy.sh
+    runs = _runs(job)
+    assert "uv sync --frozen --no-dev" in runs
+    assert runs.index("deploy/workload.sh resume") < runs.index("uv run --no-sync python tests/e2e/run_e2e.py")
+    assert _step(job, "astral-sh/setup-uv@")["with"]["version"] == (
+        _step(WORKFLOWS["ci.yml"]["jobs"]["lint-test"], "astral-sh/setup-uv@")["with"]["version"]
+    )
+
+
+def test_the_token_is_read_only_by_the_e2e_step_through_env(e2e: dict[str, Any]) -> None:
+    text = (WORKFLOWS_DIR / "e2e.yml").read_text(encoding="utf-8")
+    assert text.count("secrets.") == 1
+    step = _step(e2e["jobs"]["e2e"], "E2E against production")
+    assert step["env"] == {"E2E_GITHUB_TOKEN": "${{ secrets.E2E_GITHUB_TOKEN }}"}
+    assert "${{" not in step["run"]
+    for name in WORKFLOWS:
+        if name != "e2e.yml":
+            assert "E2E_GITHUB_TOKEN" not in (WORKFLOWS_DIR / name).read_text(encoding="utf-8"), name
+
+
+def test_restore_always_pauses_what_was_paused(e2e: dict[str, Any]) -> None:
+    job = e2e["jobs"]["restore"]
+    assert job["needs"] == ["state", "e2e"]
+    assert job["if"] == (
+        "always() && needs.state.result == 'success' && needs.state.outputs.state == 'paused'"
+    )
+    run = _step(job, "Pause again")["run"]
+    lines = [line.strip() for line in run.splitlines()]
+    assert lines[0] == "deploy/workload.sh pause"
+    assert lines[1] == "state=$(deploy/workload.sh status)"  # read back, not assumed
+    assert lines[2].startswith('[ "$state" = paused ] || {') and "exit 1" in lines[2]
+
+
+def test_ci_still_never_runs_the_e2e() -> None:
+    text = (WORKFLOWS_DIR / "ci.yml").read_text(encoding="utf-8")
+    assert "run_e2e" not in text and "workload.sh" not in text

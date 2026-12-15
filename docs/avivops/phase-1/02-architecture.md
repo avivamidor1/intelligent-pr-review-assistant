@@ -214,6 +214,7 @@ Each decision answers: problem · why needed · alternatives · why this option 
 - **Why:** the code is on GitHub already; Actions is the requirement's example; WIF lets Actions deploy **without storing a GCP key**.
 - **Flow:** on PR → tests; on push to `main` → tests → build image tagged with the commit SHA → push to Artifact Registry → `kubectl apply` + `kubectl set image` → `kubectl rollout status` → `curl https://<host>/healthz`.
 - **As built (M8):** `ci.yml` on every PR (ruff over the repository, offline tests, a linux/amd64 build and the container smoke test; no secrets). `deploy.yml` on a merge to `main` that changes `src/`, dependencies, the Dockerfile, `deploy/` or the workflows, and on demand. It runs `ci.yml`, then in the GitHub environment `production`: WIF **through the service account `github-deployer`** (an access token for `docker login` needs a service account), build, smoke test of that exact image, push `:<12-hex SHA>`, GKE credentials, then `deploy/deploy.sh`. **Deploys keep the paused or live state:** the script never creates or deletes the Ingress, applies the Deployment with the new image in a single rollout (`kubectl set image --local … | kubectl apply`; not `apply` then `set image`, which would first restart on the stale bootstrap tag), verifies the rollout, then scales back to 0 if it was paused (also on failure) or checks HTTPS if it was live. One deploy at a time (`concurrency`). Because the manifest's tag is now only a bootstrap value, resume is `apply 60-ingress.yaml` + `scale --replicas=1`, never a whole-directory apply. Non-secret settings are committed in the workflow (not repository variables). Actions pinned by SHA, base images by digest, Dependabot for both. Details: [12-m8-plan.md](12-m8-plan.md).
+- **As built (M9):** `e2e.yml` after every successful deploy (`workflow_run`) and on demand, never on PRs: it reads the workload's state, resumes if paused (`deploy/workload.sh`), runs `tests/e2e/run_e2e.py` against production (a docs PR in `avivops-sandbox` → one App comment for the head SHA → a second push updates the same comment → PR closed, branch deleted), and a separate `always()` job pauses again if it was paused. Same concurrency group as `deploy.yml`. Paid: ≈ $0.03 a run. Details: [13-m9-plan.md](13-m9-plan.md).
 - **Phase:** 1. Terraform, staging environment, progressive delivery deferred.
 
 ### D11 — Observability: structured logs first
@@ -261,7 +262,7 @@ src/avivops/                     # NEW: the service
   render.py                      # ReviewOutput → Markdown comment
 tests/test_pipeline.py           # unchanged
 tests/avivops/                   # NEW: unit + integration tests (offline), recorded payload fixtures
-tests/e2e/                       # NEW: E2E script run by a workflow against the deployed service
+tests/e2e/                       # NEW: run_e2e.py (paid, not collected by pytest) + its offline tests (M9.1)
 Dockerfile, .dockerignore        # NEW
 deploy/k8s/                      # NEW: 00-namespace, 10-serviceaccount, 20-secretproviderclass,
                                  #      30-deployment, 40-service, README (M6); 35-backendconfig,
@@ -272,7 +273,8 @@ deploy/k8s/                      # NEW: 00-namespace, 10-serviceaccount, 20-secr
 deploy/smoke-test.sh             # NEW: container smoke test, run by CI (M8.2)
 deploy/deploy.sh                 # NEW: state-preserving deploy, run by deploy.yml or by hand (M8.5)
 deploy/artifact-registry-cleanup.json  # NEW: AR cleanup policy, applied by hand (M8.4)
-.github/workflows/e2e.yml        # NEW: manual / post-deploy E2E
+.github/workflows/e2e.yml        # NEW: state → resume if paused → E2E → restore, after deploy / on demand (M9.4)
+deploy/workload.sh               # NEW: status / resume / pause, run by e2e.yml or by hand (M9.2)
 docs/avivops/phase-1/            # THIS documentation
 ```
 
@@ -306,7 +308,8 @@ Nothing is written to disk; the container filesystem can be read-only. **Data pr
 | PR content → repo context | A PR rewriting its own review instructions | Context file read from the **base** ref, size-bounded |
 | LLM output → GitHub comment | Mention spam, Markdown/HTML abuse, oversized body | Renderer neutralises `@`, escapes/limits content, hard length cap |
 | Pod → Google APIs | Stolen keys | Workload Identity (no key files); least-privilege IAM |
-| CI → GCP | Long-lived deploy keys; a PR, fork or other workflow deploying | Workload Identity Federation, no key anywhere *(M8)*. The provider admits only GitHub OIDC tokens for this repository's **numeric ID**, `refs/heads/main`, the `deploy.yml` workflow and the environment `production` (branch policy `main`); only that job requests `id-token`. It impersonates `github-deployer`: Artifact Registry writer on one repository, GKE developer. `ci.yml` has no secrets and `contents: read`; actions pinned by SHA; no `pull_request_target` |
+| CI → GCP | Long-lived deploy keys; a PR, fork or other workflow deploying | Workload Identity Federation, no key anywhere *(M8)*. The provider admits only GitHub OIDC tokens for this repository's **numeric ID**, `refs/heads/main`, the `deploy.yml` or (since M9) `e2e.yml` workflow and the environment `production` (branch policy `main`); only the deploy job and the three E2E jobs request `id-token`. They impersonate `github-deployer`: Artifact Registry writer on one repository, GKE developer. `ci.yml` has no secrets and `contents: read`; actions pinned by SHA; no `pull_request_target` |
+| E2E → test repository *(M9)* | A leaked token acting on your repositories; paid runs on untrusted code | Fine-grained token for **`avivops-sandbox` only** (Contents and Pull requests R/W), 90-day expiry (2027-03-15). Stored as an environment secret of `production`, so only jobs on `main` can read it; read by one step through `env:`, never printed. `e2e.yml` has no `pull_request` trigger; the E2E only touches `avivops-e2e/*` branches |
 | Logs | Secret/data leakage | Metadata-only logging policy; tests assert no token/diff in log records |
 | Container | Escalation | Non-root user, read-only root filesystem, no shell tools needed, minimal base image |
 
