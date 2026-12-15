@@ -144,3 +144,32 @@ After each code subtask: `uv run pytest`, `uv run ruff check .`, one commit, a s
 
 ## Out of scope
 The live-path deploy and the live rollback (certificate-renewal window); any new code in `src/`; metrics or tracing stacks; uptime checks (they'd alert all the time while paused); anything in the Phase 2 backlog.
+
+---
+
+## Implementation notes
+
+### M10.1: repository cleanup (2026-12-15)
+Approved by you: the local ignored files only, and the old branches; every tracked file is kept (`code_review_output.json`, `pr_input.json`, `analyze_pr.py`, `requirements.txt`, `docs/phases.md`, `langfuse/`), so no doc or test needed a change.
+- **Deleted (local, ignored, not in git):** `workflow.png` (regenerate with `uv run python -m agent_workflow.graph`; the generator and the ignore rule stay), the root `__pycache__/` (stale `analyze_pr` bytecode), `.DS_Store`, `docs/.DS_Store`, `docs/avivops/.DS_Store`. Each was confirmed ignored and untracked first.
+- **Branches deleted, locally and on GitHub:** before deleting, `gh` showed for each one exactly one PR, `MERGED`, whose head commit equals both the local and the remote tip (squash merges, so `git branch -d` would have refused):
+
+  | Branch | PR | Tip |
+  |---|---|---|
+  | `avivops/phase-1` | #12 | `a6ae3f553786` |
+  | `avivops/m2-webhook-service` | #13 | `63e69de8d711` |
+  | `avivops/m3-github-client` | #14 | `61d914ed7873` |
+  | `avivops/m4-review-pipeline` | #15 | `8bb1b7becf56` |
+  | `avivops/m5-container` | #16 | `ad7b7685846b` |
+  | `avivops/m6-gke-deploy` | #17 | `12292b37e201` |
+  | `avivops/m7-ingress-https` | #18 | `90b7954c8001` |
+  | `avivops/m8-cicd` | #20 | `590a87ce4b23` |
+  | `avivops/m8-results` | #22 | `3c92c4d060fe` |
+  | `avivops/m9-e2e` | #23 | `538e55b0c781` |
+  | `avivops/m9-resume-check` | #24 | `30d79c393bdc` |
+  | `avivops/m9-smoke-race` | #25 | `4b22157229cc` |
+  | `avivops/m9-results` | #26 | `63855b7d7f0b` |
+
+  The PRs keep their commits and history on GitHub. **Left as is:** `origin/dependabot/docker/astral-sh/uv-0.13.15` (not in the approved 13).
+- **Doc consistency:** `02-architecture.md`'s header no longer says "not yet approved, not yet implemented". `pyproject.toml`'s description is unchanged (optional; it would trigger a deploy).
+- Not added: the optional `requirements.txt` drift test (not approved); it stays in the backlog.

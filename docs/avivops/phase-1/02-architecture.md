@@ -1,6 +1,6 @@
 # 02 — Phase 1 Architecture Proposal
 
-> AvivOps Phase 1 · Step A · proposal, **not yet approved, not yet implemented**
+> AvivOps Phase 1 · Step A · **approved 2026-12-13 and implemented in M0–M9**; the "As built" notes in the decisions record where the implementation refined the proposal.
 
 Guiding idea: **wrap, don't rewrite.** The review engine (`agent_workflow`) is already a well-tested library behind one call, `build_graph().invoke({"raw_pr": …})`. Phase 1 adds a thin, single-container web service around it that speaks GitHub on one side and calls the engine on the other.
 
