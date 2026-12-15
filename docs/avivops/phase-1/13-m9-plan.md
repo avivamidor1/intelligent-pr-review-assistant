@@ -1,6 +1,6 @@
 # 13 — M9 plan (Step B): E2E tests
 
-> Written 2026-12-15 · **Status: approved 2026-12-15, decisions 1–9 as written** (including the automatic run after every successful deploy). Two notes from the approval: (1) the HTTPS `/healthz` wait after a resume must be generous, at least ~10 minutes, so a slow Ingress cold start isn't a false failure (decision 3 uses 15 min); (2) the docs remind about the token's 90-day expiry (M9.6: `deploy/k8s/README.md` and the checklist).
+> Written 2026-12-15 · **Status: M9.0–M9.6 done 2026-12-15; M9.7 (the first CI runs) after the merge.** Approved 2026-12-15, decisions 1–9 as written** (including the automatic run after every successful deploy). Two notes from the approval: (1) the HTTPS `/healthz` wait after a resume must be generous, at least ~10 minutes, so a slow Ingress cold start isn't a false failure (decision 3 uses 15 min); (2) the docs remind about the token's 90-day expiry (M9.6: `deploy/k8s/README.md` and the checklist).
 > Branch: `avivops/m9-e2e` (from `main` at `1a06f28`).
 
 ## Goal
@@ -131,3 +131,17 @@ You ran it on `avivops/m9-e2e` at `463f34f`; the image in the cluster was `…/a
   - Load balancer gone: `gcloud compute forwarding-rules`, `target-https-proxies`, `url-maps` and `backend-services` all empty; `avivops-ip` back to `RESERVED`; `0/0`, no pods, no Ingress. So `kubectl delete` waiting for the Ingress object is a sufficient signal that the LB was removed, which is what `restore` relies on (M9.2).
 - **Token write access** confirmed (branch, two commits, PR, close, branch deletion).
 - **Cost:** ~5 min of LB + pod (≈ $0.004) and two simple-path reviews (≈ $0.016 at M4's per-review cost; Anthropic, outside the GCP budget). About $0.02 in all.
+
+### M9.6: docs and limitations carried forward (2026-12-15)
+Docs updated: the phase README (status, this file, the new resume/pause commands, the token's expiry), roadmap M9 (as built) and the testing-strategy rows, architecture D10 (as built, M9), §5 (`tests/e2e/`, `e2e.yml`, `workload.sh`) and §7 (the CI → GCP row now names `e2e.yml`; a new E2E → test-repository row), checklist G8 and A2 done (**expiry 2027-03-15** and how to renew), C9 (the widened condition), the secrets table, `deploy/k8s/README.md` (a new "E2E after every deploy" section with the state table, **the token-expiry reminder** and the manual command; pause/resume rows point to `workload.sh`). No new dependencies. 816 offline tests pass; `ruff check .` clean.
+
+Carried into M9.7 and later:
+- **Not yet run, only possible after the merge (M9.7):** `e2e.yml` itself: WIF from `e2e.yml` (both through `workflow_run` and `workflow_dispatch`), the environment secret reaching the runner, `restore` after a real run and after a cancelled one. The merge changes `deploy/`, so it starts a paused-path deploy and then the first automatic E2E (≈ $0.03). If authentication fails, the provider condition is the first suspect.
+- **Every deploy now costs ≈ $0.03 more** and ~10 minutes of LB if paused, Dependabot merges included. Switching to dispatch-only is one line (drop the `workflow_run` trigger).
+- **A failed `restore`** leaves the LB up (≈ $0.6/day) until someone pauses. GitHub emails on a failed run; M10's alerting can add a signal (e.g. a forwarding rule existing for more than an hour).
+- **`restore` can't list forwarding rules** (`github-deployer` has no Compute permissions); it relies on the Ingress deletion completing, which M9.5 showed removes every LB resource.
+- **Shared concurrency group, default queue:** a manual E2E queued behind a running E2E or deploy replaces a *waiting* deploy, which then needs a re-run. `queue: max` exists but isn't used.
+- **The token expires 2027-03-15** (reminders in the README, the checklist and `deploy/k8s/README.md`). It acts as you in the sandbox: each run leaves a closed PR there as a record.
+- **Coverage:** the E2E proves the happy path (open → review, push → update in place). Not covered live: coalescing, the failure notice (proven in M4.4), allowlist denial (needs a second account), reopen → `already_reviewed`.
+- **The sweep reads up to 100 `avivops-e2e/*` branches**; more would need pagination (each run deletes its own, so this needs ~100 dead runs).
+- **Still open from M8:** the live-path deploy test, with the certificate-renewal window (from about 2026-12-29; expiry 2027-01-28). An E2E run while live in that window would also exercise `deploy.sh`'s live path if a merge happens then.

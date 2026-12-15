@@ -43,6 +43,26 @@ A merged PR that changes `src/`, `pyproject.toml`, `uv.lock`, the Dockerfile, `d
 
 Don't pause or resume by hand while a deploy runs: the script reads the state once, at its start.
 
+## E2E after every deploy (M9)
+
+When a `deploy.yml` run on `main` succeeds, `.github/workflows/e2e.yml` starts (also *Actions → e2e → Run workflow*). It runs in the same concurrency group, so never during a deploy, and **keeps the state it found**:
+
+| State before | What the E2E does | State after | Cost |
+|---|---|---|---|
+| **Paused** | `deploy/workload.sh resume` (HTTPS ~4–5½ min, waits up to 15), the E2E, then the separate `restore` job runs `deploy/workload.sh pause`, **also when the E2E fails, times out or is cancelled** | paused | ~10 min of LB + pod ≈ $0.007, plus two reviews ≈ $0.02 (Anthropic) |
+| **Live** | the E2E only | live | two reviews ≈ $0.02 |
+| *Short break* / no Deployment | fails at once, changes nothing | unchanged | — |
+
+The E2E (`tests/e2e/run_e2e.py`) opens a small docs PR in `avivamidor1/avivops-sandbox` on a branch `avivops-e2e/…`, waits for one AvivOps comment for the head commit, pushes once more and expects the **same** comment updated, then closes the PR and deletes the branch (on success and failure). A red `restore` job means the LB may still be up (≈ $0.6/day): run `deploy/workload.sh pause`.
+
+**Token reminder:** the E2E uses the fine-grained token `avivops-e2e` (only `avivops-sandbox`), stored as the `production` environment secret `E2E_GITHUB_TOKEN`. **It expires on 2027-03-15** (90 days). After that every E2E run fails at its preflight with 401. Before then: create a new one the same way (checklist G8) and replace the secret with `gh secret set E2E_GITHUB_TOKEN --env production --repo avivamidor1/intelligent-pr-review-assistant < ~/.avivops/e2e_token`.
+
+By hand, against a live workload (from the repository root; your own token file):
+
+```bash
+E2E_GITHUB_TOKEN_FILE=~/.avivops/e2e_token E2E_REPO=avivamidor1/avivops-sandbox E2E_APP_CLIENT_ID=Iv23linHMZIiCHxJJEho AVIVOPS_URL=https://api.avivops.com uv run python tests/e2e/run_e2e.py
+```
+
 **By hand** (same script, your credentials; e.g. after a cluster rebuild, or to redeploy a tag):
 
 ```bash
@@ -92,13 +112,13 @@ A brand-new Ingress takes ~10 minutes before HTTPS answers (resets and empty rep
 
 What bills (us-central1, prices checked 2026-12-14): the **load balancer's forwarding rules**, $0.025/h for up to 5 rules, as long as the Ingress exists, **even with the pod at 0**; the **pod**, ≈ $0.016/h while running; the **static IP**, free while the LB uses it and **$0.01/h (≈ $7.3/month) while paused**. The cluster fee ($0.10/h) is covered by the GKE free tier while this is the billing account's only Autopilot/zonal cluster. Secrets, IAM, images and DNS cost cents a month.
 
-So the workload is **paused by default** and resumed for testing or demos (11-m7-plan.md, decision 9). Pausing deletes only the Ingress; the static IP, the DNS record, the `ManagedCertificate` (and its Google certificate), the BackendConfig and FrontendConfig stay, so a resume needs no DNS change and no new certificate.
+So the workload is **paused by default** and resumed for testing or demos (11-m7-plan.md, decision 9). Since M9 the commands are in [`../workload.sh`](../workload.sh) (`status`, `resume`, `pause`, each `--dry-run`-able except `status`); the raw `kubectl` commands below are what it runs. Pausing deletes only the Ingress; the static IP, the DNS record, the `ManagedCertificate` (and its Google certificate), the BackendConfig and FrontendConfig stay, so a resume needs no DNS change and no new certificate.
 
 | | Commands | Takes | Charges while in this state |
 |---|---|---|---|
-| **Pause** (Ingress first, so traffic stops before the pod drains) | `kubectl -n avivops delete -f deploy/k8s/60-ingress.yaml`<br>`kubectl -n avivops scale deploy/avivops --replicas=0` | seconds (running reviews drain first, ≤ 90 s) | IP only: $0.01/h |
-| **Resume** (changed in M8) | `kubectl apply -f deploy/k8s/60-ingress.yaml`<br>`kubectl -n avivops scale deploy/avivops --replicas=1`<br>`kubectl -n avivops rollout status deploy/avivops --timeout=5m`<br>then wait for `curl -sS https://api.avivops.com/healthz` → 200 | pod Ready ~40 s on a warm node, ~2½ min from a cold one (M8.6); **HTTPS ~5½ min** (measured 2026-12-14) | LB $0.025/h + pod ≈ $0.016/h ≈ **$0.04/h** (the IP is then free) |
-| **Is it running?** | `kubectl -n avivops get deploy,pods,ingress`<br>`gcloud compute forwarding-rules list` (empty while paused) | | |
+| **Pause** (Ingress first, so traffic stops before the pod drains) | **`deploy/workload.sh pause`**, i.e.<br>`kubectl -n avivops delete -f deploy/k8s/60-ingress.yaml`<br>`kubectl -n avivops scale deploy/avivops --replicas=0` | seconds (running reviews drain first, ≤ 90 s) | IP only: $0.01/h |
+| **Resume** (changed in M8) | **`deploy/workload.sh resume`** (waits for HTTPS, up to 15 min), i.e.<br>`kubectl apply -f deploy/k8s/60-ingress.yaml`<br>`kubectl -n avivops scale deploy/avivops --replicas=1`<br>`kubectl -n avivops rollout status deploy/avivops --timeout=5m`<br>then wait for `curl -sS https://api.avivops.com/healthz` → 200 | pod Ready ~40 s on a warm node, ~2½ min from a cold one (M8.6); **HTTPS ~5½ min** (measured 2026-12-14) | LB $0.025/h + pod ≈ $0.016/h ≈ **$0.04/h** (the IP is then free) |
+| **Is it running?** | `deploy/workload.sh status` (prints `paused`, `live`, `break` or `absent`)<br>`kubectl -n avivops get deploy,pods,ingress`<br>`gcloud compute forwarding-rules list` (empty while paused) | | |
 | *Short break* (pod only) | `kubectl -n avivops scale deploy/avivops --replicas=0` | | **The LB keeps billing** ($0.025/h). Only for a few minutes |
 
 Resume is the mirror image of the pause and keeps the deployed image. Until M8 it was `kubectl apply -f deploy/k8s/`; that now rolls the image back to the bootstrap tag, so don't use it. Webhooks GitHub sends while paused aren't delivered and aren't retried. Redeliver them from the App's *Advanced → Recent Deliveries*, or push again.
