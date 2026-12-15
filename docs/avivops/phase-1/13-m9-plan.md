@@ -1,0 +1,95 @@
+# 13 — M9 plan (Step B): E2E tests
+
+> Written 2026-12-15 · **Status: approved 2026-12-15, decisions 1–9 as written** (including the automatic run after every successful deploy). Two notes from the approval: (1) the HTTPS `/healthz` wait after a resume must be generous, at least ~10 minutes, so a slow Ingress cold start isn't a false failure (decision 3 uses 15 min); (2) the docs remind about the token's 90-day expiry (M9.6: `deploy/k8s/README.md` and the checklist).
+> Branch: `avivops/m9-e2e` (from `main` at `1a06f28`).
+
+## Goal
+An automated test proves that the deployed system reviews a real pull request: GitHub → `https://api.avivops.com` → GKE → Anthropic → one AvivOps comment, updated in place on the next push. It runs in GitHub Actions on demand and after every successful deploy, never on ordinary PRs. It **finds the workload paused or live and leaves it the same way**, and its cleanup (the test PR and branch, and the pause) always runs.
+
+Deliverables: an E2E runner with offline tests; a small `deploy/workload.sh` (status / resume / pause) with offline tests; `.github/workflows/e2e.yml`; a fine-grained token and a widened WIF condition (yours, guided); a recorded pre-merge run from your laptop and the first runs in Actions; updated docs.
+
+## Starting point (checked 2026-12-15, read-only)
+- `main` = `origin/main` = `1a06f28` (Dependabot's uv 0.13.15 bump, merged after M8.8). Working tree clean. Its `deploy.yml` run succeeded, so the cluster's template now names `…/avivops:1a06f28d3ca1`, and the workload is **paused**.
+- 741 offline tests, `ruff check .` clean on `main` (re-run before M9.1).
+- Test repository `avivamidor1/avivops-sandbox` (ID `1495155491`): **private**, default branch `main`, no `.github/` (so no Actions minutes are used there). Branches `m4-e2e`, `m5-container-e2e`, `test-pr` (PR #1 still open) are older manual work; the E2E never touches them.
+- The App's client ID `Iv23linHMZIiCHxJJEho` and the allowlist (`244378688`) are already committed, non-secret, in `30-deployment.yaml`.
+- `avivops.github_http.send` (retries, rate limits, `api.github.com` only, never logs headers) works with any bearer token, and `avivops.render.parse_marker` reads our marker. The E2E reuses both, so the marker format stays defined in one place.
+- WIF condition today admits only `deploy.yml` on `main` in `production` (M8.4).
+
+## Decisions (for your approval)
+
+1. **The E2E runner is a Python script in `tests/e2e/`, not a pytest test.** `tests/e2e/run_e2e.py` (not named `test_*`, so `pytest` never collects it and no ordinary test run can make a paid call). Its logic is split into small functions that take an `httpx` client, so `tests/e2e/test_run_e2e.py` tests them **offline** with `httpx.MockTransport` in every CI run. Configuration from the environment: `E2E_GITHUB_TOKEN` (or `E2E_GITHUB_TOKEN_FILE` for laptop runs), `E2E_REPO`, `E2E_APP_CLIENT_ID`, `AVIVOPS_URL`, timeouts. It's not under `src/`, so it doesn't ship in the image.
+
+2. **What one run does** (roadmap M9.1 + M9.3), in order:
+   1. **Preflight (free):** `GET /healthz` → 200 `{"status":"ok"}`; unsigned `POST /webhooks/github` → 401; the token can read the test repository. Any failure stops before anything is created.
+   2. **Sweep leftovers:** branches named `avivops-e2e/*` older than 1 hour (from a run that died before its cleanup): close their open PRs and delete the branches. Nothing outside that prefix is touched.
+   3. **Open:** branch `avivops-e2e/<UTC time>-<run id>` from the sandbox's `main`, one commit adding `e2e/<same>.md` (a few lines of docs, so the engine takes the **simple path**, the cheapest run), a **non-draft** PR (drafts are skipped by design).
+   4. **Wait for the review** (poll every 5 s, up to 5 min): exactly one comment authored by our App (`performed_via_github_app.client_id` = the App's client ID, the same check the service uses) whose marker names the head SHA. Fail at once on a `state=failed` marker; fail on the fallback or degraded notice (the point is to prove the full loop, Anthropic included).
+   5. **Push a second commit** (edit the file), then wait again: the **same comment ID**, now with the new SHA, still exactly one AvivOps comment.
+   6. **Cleanup, always** (`try/finally`, each step attempted on its own): close the PR, delete the branch. A cleanup failure makes the run fail even if the test passed. The closed PR stays in the sandbox as a record (GitHub can't delete PRs).
+   7. **Report:** PR and comment links, time to the first review and to the update, the deployed image tag; to stdout and the Actions job summary. Never the token; never comment text beyond the marker.
+
+3. **`e2e.yml` keeps the paused or live state, like `deploy.sh`** (the decision you asked for). Three jobs, all in environment `production`:
+   - **`state`** (read-only): WIF auth → GKE credentials → `deploy/workload.sh status` → output `paused` / `live` / other. Anything other than those two (a short break, no Deployment) fails the run before anything changes.
+   - **`e2e`** (needs `state`): if paused, `deploy/workload.sh resume` (apply `60-ingress.yaml`, scale to 1, `rollout status`, then wait for HTTPS `/healthz` 200, up to 15 min; it took ~5½ min in M7). Then the runner. If live, straight to the runner.
+   - **`restore`** (needs both, `if: always()`, runs when `state` succeeded): if the state was `paused`, `deploy/workload.sh pause` (delete the Ingress, scale to 0) and check that no forwarding rule is left. It's a **separate job** rather than a final step so it also runs when the `e2e` job fails, times out or is cancelled. If it was live, nothing changes.
+
+   *Alternative, not recommended:* `e2e.yml` doesn't touch the workload; it fails (or skips, after a deploy) unless you resumed by hand. That needs no WIF change, but after-deploy runs would almost never happen and forgetting to pause costs ~$0.6/day.
+
+4. **`deploy/workload.sh status|resume|pause [--dry-run]`.** The README's pause and resume command pairs as a script, so the workflow and you run the same tested code (offline tests with the fake `kubectl`/`curl` harness from `test_deploy_script.py`). `resume` refuses when the Deployment doesn't exist (that's `deploy.sh`'s job); `pause` deletes the Ingress first, as today; `--dry-run` = server dry run. `deploy.sh` is unchanged. The README then points to the script, keeping the raw commands as the reference.
+
+5. **Triggers: `workflow_dispatch` and after every successful deploy** (`workflow_run` on `deploy`, `completed`, branch `main`; the jobs run only if the deploy succeeded). Never on `pull_request`, so ordinary PRs stay free. A deploy happens only on merges that change the image or manifests (docs-only merges don't), so after-deploy runs are a few per month (Dependabot merges included), about ₪0.1 each. *Alternative:* dispatch only (you run it when you want). Your call; I recommend after-deploy, since that's when a broken deploy is worth catching.
+   - `workflow_run` and `workflow_dispatch` both run `main`'s copy of `e2e.yml`, so the WIF `ref == refs/heads/main` and the environment's branch policy still hold. I'll confirm the `workflow_run` OIDC claims against GitHub's docs in M9.4.
+
+6. **Concurrency:** `e2e.yml` joins the group `deploy-production` (`cancel-in-progress: false`), so an E2E never overlaps a deploy (both read the workload's state once at their start). Side effect: a manual E2E dispatched while a deploy is *waiting* would replace that waiting deploy (GitHub keeps one pending run per group); I'll check the current concurrency docs in M9.4 and note it. Rule for us, as in M8: no manual pause/resume while either runs.
+
+7. **The token (G8), as a `production` environment secret (A2 refined).** Fine-grained PAT, resource owner `avivamidor1`, **only** `avivops-sandbox`; Contents: read and write, Pull requests: read and write (Metadata: read is added automatically); nothing else; 90-day expiry. Stored as the environment secret `E2E_GITHUB_TOKEN` in `production` rather than a repository secret: only jobs on `main` in that environment can read it, and `ci.yml` never sees it. Passed to the runner through `env:`, never interpolated into a script. Kept locally only if you want laptop runs (`~/.avivops/e2e_token`, `chmod 600`).
+
+8. **Google access: reuse `github-deployer`, widen the provider's condition** (yours, free, M9.3). New condition: the same repository ID, `refs/heads/main` and environment `production`, and `workflow_ref` starting with **either** `…/deploy.yml@` or `…/e2e.yml@`. The E2E jobs need only `container.developer` (scale, Ingress, read). *Narrower, not taken now:* a separate `github-e2e` service account without the Artifact Registry writer role; it would remove only the push right, since `container.developer` is project-wide anyway. M10 hardening can split it with the namespace RBAC item.
+
+9. **Pre-merge verification from your laptop**, because `e2e.yml` can only authenticate on `main`: (a) `workload.sh status` and `resume --dry-run` (free, read-only/server dry run); (b) **you** resume with `workload.sh resume`, run `run_e2e.py` with the token from a file, then `workload.sh pause` (paid, ≈ $0.03). After the merge: the merge touches `deploy/`, so it triggers a paused-path deploy and then **the first automatic E2E run** (≈ $0.03); then one `workflow_dispatch` run cancelled during the E2E step, to prove `restore` still pauses (≈ $0.03). Results in a small docs-only follow-up PR, as in M8.
+
+## Subtasks (in order)
+
+| # | Who | Subtask | Files / output | Depends on |
+|---|---|---|---|---|
+| **M9.0** | me | Commit this plan. | `13-m9-plan.md` | your approval |
+| **M9.1** | me | **E2E runner** (decisions 1–2) + offline tests: preflight, sweep (prefix and age only), open, wait (author check, marker SHA, failed/fallback/degraded, timeout), second push → same comment, exactly one comment, cleanup on every failure path, no token in output. | `tests/e2e/run_e2e.py`, `tests/e2e/test_run_e2e.py` | M9.0 |
+| **M9.2** | me | **`deploy/workload.sh`** (decision 4) + offline tests (fake kubectl/curl); `status` and `resume --dry-run` against the cluster (free). | `deploy/workload.sh`, `tests/avivops/test_workload_script.py` | M9.0 |
+| **M9.3** | you, guided | **External setup** (decisions 7, 8): read this month's spend first; create the token (G8); add it as the `production` environment secret (A2); widen the WIF condition with `gcloud … providers update-oidc`. All free. I verify with `gh api` (secret name only) and `gcloud … describe`. | notes here; checklist G8, A2, C9 | M9.0 |
+| **M9.4** | me | **`e2e.yml`** (decisions 3, 5, 6) + workflow policy tests: triggers (no `pull_request`), `permissions: {}` with `id-token` only in the three E2E jobs, all in `production`, the token only via `env:` in the `e2e` job, `restore` with `if: always()`, the concurrency group, actions pinned by SHA, and `ci.yml` still secret-free. | `.github/workflows/e2e.yml`, `tests/avivops/test_workflows.py` | M9.1, M9.2 |
+| **M9.5** | you run, I verify | **Pre-merge live run** (decision 9b): resume, run the E2E from your laptop, pause. Paid ≈ $0.03. | results here | M9.1–M9.3 |
+| **M9.6** | me | **Docs + PR:** phase README, roadmap M9 (as built) and the testing-strategy row, architecture §7 (E2E token, CI → GCP row), checklist G8/A2/C9, `deploy/k8s/README.md` (`workload.sh`, the E2E's effect on the state), limitations. Push, one PR. | docs | M9.5 |
+| **M9.7** | you merge; then you + me | **After the merge:** the merge's deploy → automatic E2E run; one dispatched run cancelled mid-way to prove `restore`. Results in a docs-only PR (`avivops/m9-results`). | follow-up PR | your merge |
+
+After each code subtask: `uv run pytest`, `uv run ruff check .`, one commit, a short report, then I wait for your "continue". External subtasks get one commit that records their non-secret results here.
+
+## Acceptance criteria
+- A run against production passes: one AvivOps comment for the first head SHA, the same comment updated for the second, no failure/fallback/degraded notice.
+- The PR is closed and the branch deleted on success **and** on failure (offline tests for every failure path; one live cancelled run).
+- Paused before → paused after (no Ingress, `replicas: 0`, `gcloud compute forwarding-rules list` empty); live before → live after.
+- No paid call on `pull_request`; `ci.yml` unchanged and secret-free; the token readable only in `production` on `main`.
+- Offline: 741 + new tests pass; `ruff check .` clean.
+
+## Cost
+Prices as recorded in M7/M8 (re-check if they look off on your bill). GCP costs count against the ₪70 budget; **Anthropic is billed separately** (not in the GCP budget).
+
+| Item | Cost |
+|---|---|
+| One E2E run from paused: ~10–12 min of LB ($0.025/h) + pod ($0.016/h); the IP is free meanwhile | ≈ $0.007 (GCP) |
+| Two simple-path reviews (open + push), ~$0.008 each in M4 | ≈ $0.02 (Anthropic) |
+| GitHub Actions (public repository), the token, the WIF change | free |
+| **Per run** | **≈ $0.03 ≈ ₪0.1** (exchange rate not checked) |
+| M9 in total: laptop run + first automatic run + cancelled run (+ one retry margin) | ≈ $0.12, of which ≈ $0.03 GCP |
+
+**Budget:** you've used ₪40 of ₪70. The reserved IP costs ≈ $0.24/day while paused, ≈ $4 (≈ ₪15) for the rest of December, which leaves ≈ ₪15 of room. M9 uses well under ₪1 of it. The certificate-renewal window from ~2026-12-29 (LB up for a while, ≈ $0.04/h) is the bigger item and still fits. Main risk: a `restore` that fails and leaves the LB up (≈ $0.6/day); a failed run emails you, and `deploy/workload.sh pause` fixes it.
+
+## Risks
+- **`restore` fails** (WIF or API hiccup) → LB keeps billing. Mitigation: separate `always()` job, red run + GitHub's failure email, one-command pause; M10 alerting.
+- **Flaky timing:** HTTPS after resume took ~5½ min once; the wait is 15 min, the review wait 5 min (reviews took 7–11 s). A slow Autopilot cold start fails the run cleanly and still restores.
+- **Token expiry (90 days)** → runs fail at preflight with 401; renew and update the secret. Noted in the checklist with the expiry date.
+- **The token acts as you:** PRs and commits in the sandbox appear under your name. That's also what triggers the App, which allowlists your account.
+- **Pending-run replacement** in the shared concurrency group (decision 6).
+
+## Out of scope
+The deferred live-path deploy (still for the certificate window); negative E2E paths that need a second account (allowlist denial) or a broken key (failure notice, already proven in M4.4); alerts, runbook, a narrower deploy identity (M10).
