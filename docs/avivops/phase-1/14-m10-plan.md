@@ -173,3 +173,13 @@ Approved by you: the local ignored files only, and the old branches; every track
   The PRs keep their commits and history on GitHub. **Left as is:** `origin/dependabot/docker/astral-sh/uv-0.13.15` (not in the approved 13).
 - **Doc consistency:** `02-architecture.md`'s header no longer says "not yet approved, not yet implemented". `pyproject.toml`'s description is unchanged (optional; it would trigger a deploy).
 - Not added: the optional `requirements.txt` drift test (not approved); it stays in the backlog.
+
+### M10.2: alert policy files (2026-12-15)
+`deploy/monitoring/alert-error-logged.json`, `alert-container-restarts.json`, `alert-left-running.json`, in the Monitoring API's `AlertPolicy` format (field names checked against Google's log-based alerting docs and the `alertPolicies` reference today):
+- **`avivops-error-logged`** (severity ERROR): `conditionMatchedLog` on `severity>=ERROR` from `k8s_container` cluster/namespace/container `avivops`; `notificationRateLimit` 1800 s; `autoClose` 1 day; no `labelExtractors`, so nothing from the entry is copied into the incident.
+- **`avivops-container-restarts`** (ERROR): `kubernetes.io/container/restart_count`, `ALIGN_DELTA` over 900 s, summed across pods, > 0.
+- **`avivops-left-running`** (WARNING): `kubernetes.io/container/uptime`, `ALIGN_MAX` over 300 s, > 10 800 s (3 h).
+- Both metric policies use `EVALUATION_MISSING_DATA_INACTIVE`: a paused workload has no pod and no data, so an open incident closes instead of repeating the last value. `autoClose` 1800 s (the API's minimum).
+- Each `documentation` says what fired, what to check and points to `runbook.md` (written in M10.5). **No `notificationChannels`**: the channel is attached when you create the policy (M10.3), so no address or channel ID is committed.
+- **Tests:** `test_monitoring_policies.py`, 13 offline checks: exactly these three files, enabled and documented, no channel/project/address/secret, every filter scoped to the container (and no `OR`), the log-match's severity and rate limit, the metric types, aligners, thresholds and missing-data rule, no user-defined (billable) log-based metric. Mutations caught: the namespace clause dropped, a channel added, the missing-data rule removed. **843 passed**, `ruff check .` clean.
+- **Not verified yet:** that the API accepts the files. That happens when you create them (M10.3); `gcloud alpha monitoring policies create --policy-from-file` validates on the server.

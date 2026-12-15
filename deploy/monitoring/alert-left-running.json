@@ -1,0 +1,35 @@
+{
+  "displayName": "avivops-left-running",
+  "documentation": {
+    "content": "The avivops pod has been running for more than 3 hours. Every resume starts the pod and every pause stops it, so the load balancer has been up that long too (about $0.04/h). Either a live window is intended (certificate renewal, a demo), or a pause was forgotten or the E2E `restore` job failed.\n\nCheck: `deploy/workload.sh status`. If it isn't meant to be live: `deploy/workload.sh pause`. What to do: docs/avivops/phase-1/runbook.md (\"Alerts\").",
+    "mimeType": "text/markdown"
+  },
+  "combiner": "OR",
+  "conditions": [
+    {
+      "displayName": "Container uptime above 3 hours",
+      "conditionThreshold": {
+        "filter": "resource.type=\"k8s_container\" AND resource.labels.cluster_name=\"avivops\" AND resource.labels.namespace_name=\"avivops\" AND resource.labels.container_name=\"avivops\" AND metric.type=\"kubernetes.io/container/uptime\"",
+        "aggregations": [
+          {
+            "alignmentPeriod": "300s",
+            "perSeriesAligner": "ALIGN_MAX",
+            "crossSeriesReducer": "REDUCE_MAX"
+          }
+        ],
+        "comparison": "COMPARISON_GT",
+        "thresholdValue": 10800,
+        "duration": "0s",
+        "trigger": {
+          "count": 1
+        },
+        "evaluationMissingData": "EVALUATION_MISSING_DATA_INACTIVE"
+      }
+    }
+  ],
+  "alertStrategy": {
+    "autoClose": "1800s"
+  },
+  "severity": "WARNING",
+  "enabled": true
+}
