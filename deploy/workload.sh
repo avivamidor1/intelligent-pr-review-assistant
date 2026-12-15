@@ -13,10 +13,13 @@
 #           paused  replicas 0 and no Ingress
 #           break   anything in between (e.g. the Ingress with replicas 0)
 #           absent  no Deployment (deploy with deploy/deploy.sh first)
-# resume  apply 60-ingress.yaml, scale to 1, wait for the rollout, then wait for
-#         https://…/healthz → 200 (AVIVOPS_HTTPS_ATTEMPTS x AVIVOPS_HTTPS_DELAY_S, 90 x 10 s =
-#         15 min by default: a new Ingress took ~5½ min in M7) and check an unsigned webhook → 401.
-#         Refuses when the Deployment doesn't exist.
+# resume  apply 60-ingress.yaml, scale to 1, wait for the rollout, then wait until the public
+#         endpoint is stable: AVIVOPS_STABLE_ROUNDS (3) rounds in a row, AVIVOPS_HTTPS_DELAY_S
+#         (10 s) apart, each with https://…/healthz → 200 **and** an unsigned webhook → 401; any
+#         other answer starts the count over. At most AVIVOPS_HTTPS_ATTEMPTS (90) rounds, ~15 min
+#         (a new Ingress took 4–5½ min). One 200 isn't enough: while a new load balancer's routing
+#         spreads, one request can reach the pod and the next the default backend (404), as in
+#         the first CI E2E run (M9.7). Refuses when the Deployment doesn't exist.
 # pause   delete the Ingress first (traffic and LB billing stop), then scale to 0. Both are
 #         attempted even if one fails. `kubectl delete` waits until the Ingress object is gone,
 #         i.e. until GKE's finalizer has removed the load balancer.
@@ -30,6 +33,7 @@ URL=${AVIVOPS_URL:-https://api.avivops.com}
 INGRESS_FILE="$(cd "$(dirname "$0")" && pwd)/k8s/60-ingress.yaml"
 HTTPS_ATTEMPTS=${AVIVOPS_HTTPS_ATTEMPTS:-90}
 HTTPS_DELAY_S=${AVIVOPS_HTTPS_DELAY_S:-10}
+STABLE_ROUNDS=${AVIVOPS_STABLE_ROUNDS:-3}
 
 usage() { echo "usage: deploy/workload.sh status | resume [--dry-run] | pause [--dry-run]" >&2; exit 2; }
 log() { echo "workload: $*" >&2; }
@@ -85,17 +89,32 @@ resume)
         exit 0
     fi
     kubectl -n "$NAMESPACE" rollout status deployment "$NAME" --timeout=5m
-    log "pod Ready after $((SECONDS - started)) s; waiting for $URL/healthz (up to $((HTTPS_ATTEMPTS * HTTPS_DELAY_S)) s)"
-    code=""
-    for _ in $(seq 1 "$HTTPS_ATTEMPTS"); do
-        code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$URL/healthz" 2>/dev/null || true)
-        [ "$code" = 200 ] && break
+    log "pod Ready after $((SECONDS - started)) s; waiting for $URL to answer /healthz 200 and an unsigned webhook 401, $STABLE_ROUNDS rounds in a row (up to $HTTPS_ATTEMPTS rounds, $HTTPS_DELAY_S s apart)"
+    streak=0
+    health=""
+    hook=""
+    for round in $(seq 1 "$HTTPS_ATTEMPTS"); do
+        health=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 "$URL/healthz" 2>/dev/null || true)
+        hook=""
+        if [ "$health" = 200 ]; then
+            hook=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST "$URL/webhooks/github" 2>/dev/null || true)
+        fi
+        if [ "$health" = 200 ] && [ "$hook" = 401 ]; then
+            streak=$((streak + 1))
+            [ "$streak" -ge "$STABLE_ROUNDS" ] && break
+        else
+            if [ "$streak" -gt 0 ] || [ "$health" = 200 ]; then
+                log "round $round: /healthz ${health:-nothing}, unsigned webhook ${hook:-not tried}; not stable yet, counting again"
+            fi
+            streak=0
+        fi
         sleep "$HTTPS_DELAY_S"
     done
-    [ "$code" = 200 ] || { log "$URL/healthz answered ${code:-nothing}, not 200, after $((SECONDS - started)) s"; exit 1; }
-    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -X POST "$URL/webhooks/github" || true)
-    [ "$code" = 401 ] || { log "unsigned POST $URL/webhooks/github answered ${code:-nothing}, not 401"; exit 1; }
-    log "live: /healthz 200 and unsigned webhook 401 after $((SECONDS - started)) s"
+    [ "$streak" -ge "$STABLE_ROUNDS" ] || {
+        log "$URL not stable after $((SECONDS - started)) s: last /healthz ${health:-nothing}, unsigned webhook ${hook:-not tried}"
+        exit 1
+    }
+    log "live: /healthz 200 and unsigned webhook 401, $STABLE_ROUNDS rounds in a row, after $((SECONDS - started)) s"
     summary "Resumed AvivOps (was **$state**): HTTPS answered after $((SECONDS - started)) s"
     ;;
 

@@ -1,6 +1,6 @@
 # 13 — M9 plan (Step B): E2E tests
 
-> Written 2026-12-15 · **Status: M9.0–M9.6 done 2026-12-15; M9.7 (the first CI runs) after the merge.** Approved 2026-12-15, decisions 1–9 as written** (including the automatic run after every successful deploy). Two notes from the approval: (1) the HTTPS `/healthz` wait after a resume must be generous, at least ~10 minutes, so a slow Ingress cold start isn't a false failure (decision 3 uses 15 min); (2) the docs remind about the token's 90-day expiry (M9.6: `deploy/k8s/README.md` and the checklist).
+> Written 2026-12-15 · **Status: M9.0–M9.6 done 2026-12-15; M9.7 in progress: the first CI E2E run failed safely at the resume check, fixed in M9.7a (branch `avivops/m9-resume-check`).** Approved 2026-12-15, decisions 1–9 as written** (including the automatic run after every successful deploy). Two notes from the approval: (1) the HTTPS `/healthz` wait after a resume must be generous, at least ~10 minutes, so a slow Ingress cold start isn't a false failure (decision 3 uses 15 min); (2) the docs remind about the token's 90-day expiry (M9.6: `deploy/k8s/README.md` and the checklist).
 > Branch: `avivops/m9-e2e` (from `main` at `1a06f28`).
 
 ## Goal
@@ -145,3 +145,19 @@ Carried into M9.7 and later:
 - **Coverage:** the E2E proves the happy path (open → review, push → update in place). Not covered live: coalescing, the failure notice (proven in M4.4), allowlist denial (needs a second account), reopen → `already_reviewed`.
 - **The sweep reads up to 100 `avivops-e2e/*` branches**; more would need pagination (each run deletes its own, so this needs ~100 dead runs).
 - **Still open from M8:** the live-path deploy test, with the certificate-renewal window (from about 2026-12-29; expiry 2027-01-28). An E2E run while live in that window would also exercise `deploy.sh`'s live path if a merge happens then.
+
+### M9.7: after the merge, the first CI runs (2026-12-15, UTC)
+PR [#23](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/23), merged as `59461e6`.
+- **The merge's deploy** ([run 49485374038](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/49485374038)): **success**. CI ~30 s; `deploy` 1 min 14 s: WIF, push `…/avivops:59461e6c75ad`, `deploy.sh` `paused` → rollout Ready → `state after: paused`, back to 0.
+- **The first automatic E2E** ([run 49485657317](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/49485657317), event `workflow_run`, started 2 s after the deploy finished): **failure, handled safely.**
+  - `state` (07:10:52–07:11:02): WIF from `e2e.yml` through `workflow_run` worked (the M9.3 condition admits it); read `paused`, image `59461e6c75ad`.
+  - `e2e` (07:11:06–07:16:22): WIF worked; `workload.sh resume`: Ingress created, scaled to 1, pod Ready after **15 s** (a warm node, the deploy had just run); `/healthz` 200 at ~07:16:20, then the unsigned POST answered **404**, not 401 → the step failed; the runner never started (no sandbox PR, no branch, **no paid reviews**).
+  - `restore` (07:16:26–07:18:37): ran through `always()` after the failure, `pause` (Ingress deleted, scaled to 0), read back `paused`. **So `restore` is proven after a real failure.**
+- **Diagnosis (read-only):** Cloud Logging shows **no pod log line** between 07:11 and 07:19: no `missing_signature` warning, which every unsigned POST that reaches the service logs (M9.5's resume check did, at 06:35:16). So the 404 came from the load balancer, not the app: right after a new Ingress starts answering, its routing hasn't reached every Google Front End, and a request can land on the default backend (404) a moment after another reached the pod. M7 saw resets and empty replies in the same phase; M9.5 happened to miss the window.
+- **Checked afterwards:** `paused`; no forwarding rules or URL maps; `avivops-ip` `RESERVED`; no sandbox PR or `avivops-e2e/*` branch created. Cost ≈ 7½ min of LB + pod (≈ $0.005), no Anthropic calls.
+
+### M9.7a: a stable-endpoint check in `workload.sh resume` (2026-12-15)
+Approved by you after the diagnosis. Instead of one `/healthz` 200 followed by one unsigned-webhook check, `resume` now loops in **rounds**, 10 s apart: each round checks `/healthz` (and, only if it's 200, an unsigned webhook); a round passes with 200 **and** 401; any other result starts the count over and is logged; **3 rounds in a row** (`AVIVOPS_STABLE_ROUNDS`) end the wait; at most 90 rounds (~15 min, as approved). That's ~20 s more on a resume once HTTPS is up.
+- **Tests:** the fake `curl` answers from per-endpoint sequences. New: the M9.7 pattern (`/healthz` 200 then webhook 404) doesn't pass and is logged, then passes after three good rounds; a 502 mid-streak starts over; an endpoint that never settles fails; the number of rounds is settable; the default 90 × 10 s and 3 rounds. Mutations caught: one round (the old behaviour), no reset on failure, a round that ignores the webhook. 28 tests in `test_workload_script.py`.
+- **Not changed:** `deploy.sh`'s live path has the same single-check pattern, but it runs against a load balancer that already exists (routing settled), so it's left as is (noted for M10). The runner's preflight is also single-shot; it runs only after `resume` has seen 3 stable rounds, or against an already-live workload.
+- **Next (after this PR's merge):** it changes `deploy/`, so the merge deploys and starts the next automatic E2E (≈ $0.03), which re-tests the fixed path; then, with your OK, one dispatched run cancelled during the E2E step to prove `restore` on a cancel (≈ $0.03).

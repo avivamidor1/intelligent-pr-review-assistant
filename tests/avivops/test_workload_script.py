@@ -36,16 +36,20 @@ case "$*" in
 esac
 """
 
-# /healthz answers 502 until the FAKE_HEALTHZ_AFTER-th call (0 = never 200).
+# Each endpoint answers from a space-separated sequence, one value per call; the last value
+# repeats (FAKE_HEALTHZ_SEQ for /healthz, FAKE_WEBHOOK_SEQ for the unsigned POST).
 FAKE_CURL = r"""#!/usr/bin/env bash
 echo "curl $*" >>"$FAKE_LOG"
+answer() {
+    n=$(( $(cat "$FAKE_DIR/$1.count" 2>/dev/null || echo 0) + 1 ))
+    echo "$n" >"$FAKE_DIR/$1.count"
+    set -- $2
+    [ "$n" -le $# ] || n=$#
+    eval "printf '%s' \"\${$n}\""
+}
 case "$*" in
-    *"-X POST"*) printf '%s' "${FAKE_WEBHOOK:-401}" ;;
-    *"/healthz"*)
-        n=$(( $(cat "$FAKE_DIR/healthz" 2>/dev/null || echo 0) + 1 ))
-        echo "$n" >"$FAKE_DIR/healthz"
-        after=${FAKE_HEALTHZ_AFTER:-1}
-        if [ "$after" -ne 0 ] && [ "$n" -ge "$after" ]; then printf 200; else printf 502; fi ;;
+    *"-X POST"*) answer webhook "${FAKE_WEBHOOK_SEQ:-401}" ;;
+    *"/healthz"*) answer healthz "${FAKE_HEALTHZ_SEQ:-200}" ;;
 esac
 """
 
@@ -68,6 +72,14 @@ class Run:
     def curls(self) -> list[str]:
         return [c for c in self.calls if c.startswith("curl")]
 
+    @property
+    def endpoints(self) -> list[str]:
+        """'healthz' or 'webhook' per curl call, in order."""
+        return ["webhook" if "-X POST" in c else "healthz" for c in self.curls]
+
+    def count(self, endpoint: str) -> int:
+        return self.endpoints.count(endpoint)
+
 
 @pytest.fixture
 def workload(tmp_path: Path):
@@ -81,7 +93,8 @@ def workload(tmp_path: Path):
     def run(*args: str, **state: str) -> Run:
         log = tmp_path / "calls.log"
         log.write_text("")
-        (tmp_path / "healthz").unlink(missing_ok=True)
+        for counter in ("healthz.count", "webhook.count"):
+            (tmp_path / counter).unlink(missing_ok=True)
         summary = tmp_path / "summary.md"
         summary.write_text("")
         env = {
@@ -91,7 +104,7 @@ def workload(tmp_path: Path):
             "FAKE_DIR": str(tmp_path),
             "FAKE_IMAGE": IMAGE,
             "GITHUB_STEP_SUMMARY": str(summary),
-            "AVIVOPS_HTTPS_ATTEMPTS": "5",
+            "AVIVOPS_HTTPS_ATTEMPTS": "8",
             "AVIVOPS_HTTPS_DELAY_S": "0",
             **state,
         }
@@ -131,41 +144,72 @@ def test_status_prints_one_word_and_changes_nothing(workload, state: dict[str, s
 # ---------------------------------------------------------------------------
 
 
-def test_resume_applies_the_ingress_scales_to_one_and_waits_for_https(workload) -> None:
-    run = workload("resume", FAKE_REPLICAS="0", FAKE_HEALTHZ_AFTER="3")
+def test_resume_applies_the_ingress_scales_to_one_and_waits_for_a_stable_endpoint(workload) -> None:
+    run = workload("resume", FAKE_REPLICAS="0", FAKE_HEALTHZ_SEQ="502 502 200")
     assert run.code == 0, run.stderr
     assert run.changes() == [
         f"kubectl apply -f {INGRESS}",
         "kubectl -n avivops scale deployment avivops --replicas=1",
     ]
     assert run.kubectl("rollout status deployment avivops --timeout=5m")
-    healthz = [c for c in run.curls if "/healthz" in c]
-    assert len(healthz) == 3 and all("https://api.avivops.com/healthz" in c for c in healthz)
+    # Two 502s (no webhook tried), then three good rounds of /healthz + unsigned webhook.
+    assert run.endpoints == ["healthz", "healthz", *["healthz", "webhook"] * 3]
+    assert all("https://api.avivops.com/healthz" in c for c in run.curls if "/healthz" in c)
     assert run.curls[-1].endswith("-X POST https://api.avivops.com/webhooks/github")
-    assert "live: /healthz 200 and unsigned webhook 401" in run.stderr
+    assert "live: /healthz 200 and unsigned webhook 401, 3 rounds in a row" in run.stderr
     assert "Resumed AvivOps (was **paused**)" in run.summary
     assert not run.kubectl(" delete ")
 
 
-def test_the_default_https_wait_is_fifteen_minutes() -> None:
-    # The approval asked for at least ~10 minutes (a slow Ingress cold start).
+def test_the_default_wait_is_fifteen_minutes_and_three_stable_rounds() -> None:
+    # The approval asked for at least ~10 minutes (a slow Ingress cold start); M9.7a added the
+    # three rounds in a row.
     text = SCRIPT.read_text()
     assert "HTTPS_ATTEMPTS=${AVIVOPS_HTTPS_ATTEMPTS:-90}" in text
     assert "HTTPS_DELAY_S=${AVIVOPS_HTTPS_DELAY_S:-10}" in text
+    assert "STABLE_ROUNDS=${AVIVOPS_STABLE_ROUNDS:-3}" in text
+
+
+def test_the_first_ci_runs_404_after_a_200_doesnt_pass_the_check(workload) -> None:
+    """M9.7: /healthz 200, then the unsigned POST hit the LB's default backend (404)."""
+    run = workload("resume", FAKE_REPLICAS="0", FAKE_WEBHOOK_SEQ="404 401")
+    assert run.code == 0, run.stderr
+    assert run.count("webhook") == 4  # the 404 round, then three good ones
+    assert "round 1: /healthz 200, unsigned webhook 404; not stable yet, counting again" in run.stderr
+
+
+def test_a_failure_mid_streak_starts_the_count_over(workload) -> None:
+    run = workload("resume", FAKE_REPLICAS="0", FAKE_HEALTHZ_SEQ="200 200 502 200 200 200")
+    assert run.code == 0, run.stderr
+    assert run.count("healthz") == 6 and run.count("webhook") == 5
+    assert "round 3: /healthz 502, unsigned webhook not tried; not stable yet" in run.stderr
 
 
 def test_resume_fails_when_https_never_answers(workload) -> None:
-    run = workload("resume", FAKE_REPLICAS="0", FAKE_HEALTHZ_AFTER="0")
+    run = workload("resume", FAKE_REPLICAS="0", FAKE_HEALTHZ_SEQ="502")
     assert run.code == 1
-    assert len([c for c in run.curls if "/healthz" in c]) == 5
-    assert "answered 502, not 200" in run.stderr
+    assert run.count("healthz") == 8 and run.count("webhook") == 0
+    assert "not stable after" in run.stderr and "last /healthz 502, unsigned webhook not tried" in run.stderr
     assert not run.kubectl(" delete ")  # restoring the state is the caller's job (e2e.yml's restore)
 
 
 def test_resume_fails_when_an_unsigned_webhook_isnt_rejected(workload) -> None:
-    run = workload("resume", FAKE_REPLICAS="0", FAKE_WEBHOOK="202")
+    run = workload("resume", FAKE_REPLICAS="0", FAKE_WEBHOOK_SEQ="202")
     assert run.code == 1
-    assert "answered 202, not 401" in run.stderr
+    assert run.count("webhook") == 8
+    assert "last /healthz 200, unsigned webhook 202" in run.stderr
+
+
+def test_an_endpoint_that_never_settles_fails(workload) -> None:
+    run = workload("resume", FAKE_REPLICAS="0", FAKE_WEBHOOK_SEQ="401 401 404 401 401 404 401 401 404")
+    assert run.code == 1
+    assert "not stable after" in run.stderr
+
+
+def test_the_number_of_rounds_can_be_set(workload) -> None:
+    run = workload("resume", FAKE_REPLICAS="0", AVIVOPS_STABLE_ROUNDS="1", FAKE_WEBHOOK_SEQ="404 401")
+    assert run.code == 0, run.stderr
+    assert run.count("webhook") == 2
 
 
 def test_resume_fails_on_a_failed_rollout_before_any_curl(workload) -> None:
