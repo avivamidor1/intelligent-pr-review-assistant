@@ -189,3 +189,18 @@ Approved by you: the local ignored files only, and the old branches; every track
 - **Rejected:** `gcloud monitoring policies create` refused `alert-container-restarts.json` (first in the loop, which then stopped): `INVALID_ARGUMENT … evaluation_missing_data … must have a non-zero duration`. Checked afterwards: **no alert policies exist** in the project.
 - **Cause:** the API accepts `duration` only in whole minutes, and `evaluationMissingData` needs at least 60 s. M10.2 had `"0s"`, and the offline tests didn't know the rule.
 - **Fix:** `"duration": "60s"` in both metric policies (an alert at most a minute later; neither is time-critical). The test now requires a whole-minute duration of at least 60 s; `"0s"` and `"90s"` are both caught. 843 passed, `ruff check .` clean. Re-run of Step 4 pending.
+
+### M10.3: external setup (you, 2026-12-15)
+- **Policies created** by you from the fixed files (`5bed6b5`) with `gcloud monitoring policies create --policy-from-file … --notification-channels …` (GA command; only the channel needed gcloud's `beta` component). No errors.
+- **Checked read-only** (`gcloud monitoring policies list`, `gcloud beta monitoring channels describe` without labels, so the address isn't printed):
+
+  | Policy | ID | Severity | Channel | Matches its file |
+  |---|---|---|---|---|
+  | `avivops-error-logged` | `3685052804821006049` | ERROR | `17344398727356126793` | filter; rate limit 1800 s; auto-close 86 400 s |
+  | `avivops-container-restarts` | `13864507005300211662` | ERROR | `17344398727356126793` | filter, aggregation, `GT`, 60 s, missing data inactive; auto-close 1800 s. The API omits `thresholdValue` because it's 0 (the default) |
+  | `avivops-left-running` | `3685052804821004748` | WARNING | `17344398727356126793` | filter, aggregation, `GT` 10 800, 60 s, missing data inactive; auto-close 1800 s |
+
+  The project has exactly these 3 policies, all enabled, each linked to the one channel `AvivOps email` (type `email`, enabled).
+- **Budget:** you checked the ₪70 budget's alert rules in the console and confirmed they're in place. This month's spend figure wasn't recorded; the last recorded figure is ₪40 (M9.3).
+- **Anthropic spend limit and alert: skipped for now** (your choice). Until it's set, a runaway Anthropic bill is caught only by Anthropic's own billing emails, not by the GCP budget. Carried into the runbook and the backlog.
+- **Not verified yet:** that an alert actually sends an email. That's the M10.4 fire drill.
