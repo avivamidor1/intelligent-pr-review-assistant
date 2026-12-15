@@ -242,3 +242,27 @@ It links to `deploy/k8s/README.md` instead of repeating it, and notes that Anthr
   - the deploy step name is exact.
 - Every relative link and anchor resolves. Docs only: 843 passed, `ruff check .` clean.
 - **Not exercised:** the rotation procedures, a live `rollout undo`, and the log queries other than the ones run in M10.4.
+
+### M10.6: main README (2026-12-15)
+`README.md` rewritten around the current system:
+- an intro (one engine, two front-ends);
+- a **Mermaid architecture diagram**: webhook → HTTPS Ingress → FastAPI → worker queue → review job → engine → renderer → one PR comment, with Secret Manager, Artifact Registry, Cloud Logging + alerts, Anthropic, and `ci.yml` / `deploy.yml` → `e2e.yml`;
+- how a review flows;
+- a CI/CD and E2E table;
+- pause/resume and running costs;
+- security and data processors;
+- service limitations;
+- links to `docs/avivops/phase-1/`, the runbook and the backlog.
+
+**Kept:**
+- the CLI usage, exit codes and measured cost;
+- the engine's graph diagram and its how-it-works, design and limitations sections, word for word, one heading level down;
+- the AI-tools section, with one added bullet on how AvivOps was planned and built.
+
+Development now also covers the service locally, the E2E by hand and the CI checks.
+- **CLI re-checked (free):**
+  - `analyze_pr.py --help` → exit 0;
+  - a missing PR file → exit 2, nothing written;
+  - `ANTHROPIC_API_KEY=` (empty, so `.env` can't refill it) → exit 1 before any API call, nothing written.
+- **Diagrams:** both render through mermaid.ink (as `graph.py` does). The new one is top-to-bottom: left-to-right was a 1600×230 strip. Inside the pod, Mermaid ignores `direction LR` because links cross the subgraph's border, so it's tall but legible.
+- **Links:** all resolve except `docs/avivops/phase-2-backlog.md`, written in M10.7. The README isn't in `deploy.yml`'s paths, so it doesn't deploy by itself. 843 passed, `ruff check .` clean.
