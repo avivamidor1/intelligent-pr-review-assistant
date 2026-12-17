@@ -102,6 +102,13 @@ Any Terraform or Helm code (M12, M13, M15); enabling an API (e.g. Billing Budget
 
 ---
 
+## Implementation notes
+
+### M11.1: tools installed (you, 2026-12-18)
+- You ran `brew tap hashicorp/tap`, checked `brew info` (terraform 1.17.3, helm 4.3.3: as planned), then `brew install hashicorp/tap/terraform helm` and `brew pin terraform helm`.
+- **Checked by me:** `terraform version` → `Terraform v1.17.3 on darwin_arm64`; `helm version` → `v4.3.3` (Go 1.27.4, Kubernetes client 1.37; `GitTreeState:"dirty"` is how Homebrew's source build reports itself, not a local change); `brew list --pinned` → `helm`, `terraform`.
+- Recorded in the README's [Tool versions](README.md#tool-versions-pinned-m111) table; 01 §4's "no local Terraform or Helm" corrected.
+
 ## Inventory (filled in by M11.2)
 *Empty until M11.2.*
 

@@ -80,4 +80,4 @@ GitHub App (`Iv23linHMZIiCHxJJEho`), its private key and webhook secret; reposit
 - **One environment** (production) plus the test repository.
 - **`main` ruleset:** no direct pushes, required checks, no bypass. A pipeline can't commit back to `main`.
 - **Certificate renewal window:** from 2026-12-29, before 2027-01-28, the load balancer must be up for a while. Phase 2 work should not disturb the `ManagedCertificate`.
-- **No local Terraform or Helm yet** (checked 2026-12-17: neither is installed; `gcloud` and `kubectl` are).
+- **Local tools** (verified 2026-12-18, M11.1): Terraform **1.17.3** and Helm **4.3.3**, installed with Homebrew and pinned (`brew pin`); `gcloud` 595.0.0 with `beta`, `kubectl` 1.36. On 2026-12-17 neither Terraform nor Helm was installed.

@@ -68,6 +68,16 @@ Same principle as Phase 1: **offline first, then a no-op against the real thing,
 | Q2 | Exact Terraform and Helm versions | M11 | **The latest stable releases**, chosen and pinned in M11 (locally and in CI) |
 | Q3 | Use the certificate-renewal live window (from 2026-12-29, before 2027-01-28) for M16/M17's live tests? | M16 | **Yes, if the timing aligns**: one live window instead of two; otherwise separate windows |
 
+## Tool versions (pinned, M11.1)
+
+| Tool | Version | Installed with | Pinned where |
+|---|---|---|---|
+| Terraform | **1.17.3** | `brew install hashicorp/tap/terraform` (not in Homebrew core) + `brew pin terraform` | locally (brew); `required_version = "1.17.3"` in both roots (M12/M13); CI setup step (M14) |
+| Helm | **4.3.3** | `brew install helm` + `brew pin helm` | locally (brew); CI (M15) |
+| Google provider `hashicorp/google` | **8.12.0** (latest on 2026-12-18) | `terraform init` | `required_providers` + the committed `.terraform.lock.hcl` (M12) |
+
+Upgrades are a normal PR that moves the local and CI versions together (04 §4).
+
 ## Not in Phase 2
 
 Phase 1's docs use "Phase 2" loosely for the later product work in [02-architecture.md §9](../phase-1/02-architecture.md#9-phase-1-vs-future-extensions) (durable queue, database, multiple replicas, Gateway API instead of Ingress, Check Runs). **None of that is in this Phase 2.** The service, the image and the edge (Ingress + ManagedCertificate) stay as they are; only how they are described and deployed changes. Also out: Argo CD / Flux, a staging cluster, Terraform for GitHub settings, Binary Authorization.
