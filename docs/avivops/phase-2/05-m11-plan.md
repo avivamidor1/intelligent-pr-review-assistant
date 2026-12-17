@@ -109,8 +109,122 @@ Any Terraform or Helm code (M12, M13, M15); enabling an API (e.g. Billing Budget
 - **Checked by me:** `terraform version` → `Terraform v1.17.3 on darwin_arm64`; `helm version` → `v4.3.3` (Go 1.27.4, Kubernetes client 1.37; `GitTreeState:"dirty"` is how Homebrew's source build reports itself, not a local change); `brew list --pinned` → `helm`, `terraform`.
 - Recorded in the README's [Tool versions](README.md#tool-versions-pinned-m111) table; 01 §4's "no local Terraform or Helm" corrected.
 
+### M11.2: read-only inventory (me, 2026-12-18)
+- Ran the approved command list with your `gcloud` login and kube context; the summary is in [Inventory](#inventory-filled-in-by-m112) below. Nothing was created or changed (only `describe`, `list`, `get-iam-policy`, `kubectl get`), nothing billed.
+- Raw output: 50 files in `~/.avivops/m11-inventory/` (folder `700`, files `600`), outside the repository.
+- No personal data read into the summary: project IAM filtered to service accounts (user members by role only), the channel and the domain by projection only. No secret value read (`versions list` is metadata only), no Kubernetes `Secret` read as YAML (there are none).
+- First findings for M11.3/M11.4: `cloudresourcemanager` is not enabled; the secrets carry a label `app: avivops`; the deployed image is now `75b5b5172ab8`; the WIF provider has a display name and no audiences; the cluster has no maintenance window and no labels.
+
 ## Inventory (filled in by M11.2)
-*Empty until M11.2.*
+Read 2026-12-18 with the approved commands only (read-only, free). Raw output: `~/.avivops/m11-inventory/` (`chmod 700`/`600`, not committed). One deviation from the command list: the first project-IAM filter (a regex) matched nothing, so it was re-run with `bindings.members:serviceAccount OR bindings.members:principal`, plus the **roles** (not the names) of user members. `kubectl get -o yaml` doesn't print `managedFields`, so field managers weren't read.
+
+### Project and APIs
+- `aviv-517610`, number `936912439652`, `ACTIVE`.
+- **43 APIs enabled.** All ten from 01 are on: `artifactregistry`, `compute`, `container`, `dns`, `iam`, `iamcredentials`, `logging`, `monitoring`, `secretmanager`, `sts`. Also on, relevant to Terraform: `serviceusage`, `storage` (+ `storage-api`, `storage-component`), `domains`, `containerfilesystem`. The other 29 were enabled by default with the project or by GKE (BigQuery ×9, `analyticshub`, `apptopology`, `autoscaling`, `backupdr`, `cloudapis`, `cloudbuild`, `cloudtrace`, `containerregistry`, `dataform`, `dataplex`, `datastore`, `file`, `gkebackup`, `networkconnectivity`, `oslogin`, `pubsub`, `servicemanagement`, `servicenetworking`, `sql-component`, `telemetry`).
+- **Not enabled: `cloudresourcemanager.googleapis.com`** (nor `billingbudgets`, `containerscanning`).
+
+### Artifact Registry `projects/aviv-517610/locations/us-central1/repositories/avivops`
+| Field | Value |
+|---|---|
+| format / mode | `DOCKER` / `STANDARD_REPOSITORY` |
+| description | `AvivOps service images` |
+| labels | none |
+| encryption | Google-managed key |
+| cleanup policies | `delete-older-than-30d`: `DELETE`, `tagState: ANY`, `olderThan: 2592000s`; `keep-10-most-recent`: `KEEP`, `mostRecentVersions.keepCount: 10` (both match `deploy/artifact-registry-cleanup.json`) |
+| cleanup dry run | not set (policies active) |
+| vulnerability scanning | `SCANNING_DISABLED` (the `containerscanning` API is off) |
+| created | 2026-12-14T13:16:00Z |
+| IAM (repository) | `roles/artifactregistry.writer` → `serviceAccount:github-deployer@aviv-517610.iam.gserviceaccount.com` (the only binding) |
+
+### Cluster `projects/aviv-517610/locations/us-central1/clusters/avivops`
+| Field | Value |
+|---|---|
+| mode, location | Autopilot, regional `us-central1` (zones a, b, c, f) |
+| created / initial version | **2026-12-14T13:27:41Z** / `1.36.6-gke.1146000` (current master and nodes the same) |
+| release channel | `REGULAR` |
+| tier | `enterpriseConfig.clusterTier: STANDARD` |
+| network / subnetwork | `default` / `default` (`projects/aviv-517610/regions/us-central1/subnetworks/default`) |
+| IP allocation | VPC-native; pods `10.47.128.0/17` (secondary range `gke-avivops-pods-92d32297`, created by GKE), services `34.118.224.0/20`; `IPV4` |
+| datapath / DNS | `ADVANCED_DATAPATH`; `CLOUD_DNS`, cluster scope, `cluster.local` |
+| control-plane access | public IP endpoint enabled, **no authorized networks**; DNS endpoint present, external traffic **off**; private endpoint `10.128.0.2` |
+| Secret Manager add-on | `secretManagerConfig.enabled: true` (no rotation config) |
+| Workload Identity | `aviv-517610.svc.id.goog` |
+| Gateway API | `CHANNEL_STANDARD` (Autopilot default) |
+| logging / monitoring | `SYSTEM_COMPONENTS`, `WORKLOADS` / system + Autopilot default set, Managed Prometheus on, advanced datapath metrics on |
+| security posture | `BASIC`; shielded nodes on; database encryption `DECRYPTED` (Google default); no Binary Authorization field |
+| maintenance policy | **none** (no window, no exclusions) |
+| resource labels | **none** |
+| node pools | Autopilot-managed (node auto-provisioning; nodes use the Compute Engine default SA, `serviceAccount: default`) |
+
+Deletion protection is a Terraform-side setting; GKE's describe shows none.
+
+### Secrets (`projects/936912439652/secrets/<name>`)
+| Secret | Created | Replication | Labels | Rotation / expiry | Versions | IAM |
+|---|---|---|---|---|---|---|
+| `github-webhook-secret` | 2026-12-14T13:38:35Z | automatic | `app: avivops` | none | 1, enabled | |
+| `github-app-private-key` | 2026-12-14T13:38:48Z | automatic | `app: avivops` | none | 1, enabled | |
+| `anthropic-api-key` | 2026-12-14T13:40:59Z | automatic | `app: avivops` | none | 1, enabled | |
+
+IAM, identical on all three, the only binding: `roles/secretmanager.secretAccessor` → `principal://iam.googleapis.com/projects/936912439652/locations/global/workloadIdentityPools/aviv-517610.svc.id.goog/subject/ns/avivops/sa/avivops`.
+
+### Static IP and DNS
+- **`avivops-ip`** (`projects/aviv-517610/global/addresses/avivops-ip`, id `5757557045206036738`): `34.117.122.90`, `EXTERNAL`, `IPV4`, `PREMIUM`, description empty, no labels, `RESERVED` (paused), created 2026-12-14T15:49:02Z.
+- **Zone `avivops-com`** (id `8740472270630870261`): `avivops.com.`, public, **DNSSEC on** (`nsec3`), Cloud Logging off, name servers `ns-cloud-c1…c4.googledomains.com.`, description `DNS zone for domain: avivops.com`.
+- **Records:** `NS` and `SOA` at the apex (the zone's own); **`api.avivops.com.` `A` `34.117.122.90`, TTL 300**. No CAA, no other records.
+- **Domain registration** `avivops.com`: `ACTIVE`, expires 2027-12-13T10:31:14Z, `AUTOMATIC_RENEWAL`.
+
+### Workload Identity Federation
+- Pools in the project: **`github`** (display name `GitHub Actions`, `ACTIVE`, no description, not disabled), plus three Google-managed `SYSTEM_TRUST_DOMAIN` pools (`aviv-517610.svc.id.goog` for GKE, `default.global.proj-936912439652.system.id.goog`, `agents.global.proj-936912439652.system.id.goog`): not ours, not managed.
+- **Provider** `projects/936912439652/locations/global/workloadIdentityPools/github/providers/github-actions` (the only one in `github`), display name `AvivOps GitHub deploy`, `ACTIVE`:
+  - issuer `https://token.actions.githubusercontent.com`; **no `allowedAudiences`** (the default audience);
+  - mapping: `google.subject = assertion.sub`, `attribute.repository_id = assertion.repository_id`, `attribute.ref = assertion.ref`, `attribute.environment = assertion.environment`, `attribute.workflow_ref = assertion.workflow_ref`;
+  - condition, exactly:
+    ```
+    assertion.repository_id == '1451926991' && assertion.ref == 'refs/heads/main' && assertion.environment == 'production' && (assertion.workflow_ref.startsWith('avivamidor1/intelligent-pr-review-assistant/.github/workflows/deploy.yml@') || assertion.workflow_ref.startsWith('avivamidor1/intelligent-pr-review-assistant/.github/workflows/e2e.yml@'))
+    ```
+
+### Service accounts and IAM
+- **Service accounts:** `github-deployer@aviv-517610.iam.gserviceaccount.com` (display name `GitHub Actions deploy (AvivOps)`, no description, enabled, unique ID `117173990319423448024`, **0 user-managed keys**) and the Compute Engine default SA `936912439652-compute@developer.gserviceaccount.com`.
+- **`github-deployer`'s bindings, all three levels:**
+  | Level | Role | Member |
+  |---|---|---|
+  | Project | `roles/container.developer` | the SA |
+  | AR repository `avivops` | `roles/artifactregistry.writer` | the SA |
+  | The SA itself | `roles/iam.workloadIdentityUser` | `principalSet://iam.googleapis.com/projects/936912439652/locations/global/workloadIdentityPools/github/attribute.repository_id/1451926991` |
+- **Project IAM, other members:** Google service agents (Artifact Registry, Cloud Build ×2, Compute ×2, GKE ×2, Container Registry, Filestore, Network Connectivity, Pub/Sub, Service Networking); the Compute Engine default SA with **`roles/editor`** (the project default); **two user bindings, `roles/owner` and `roles/editor`** (names not read). No `principal…` members and no conditional bindings at project level.
+
+### Monitoring
+| Policy | ID (`projects/aviv-517610/alertPolicies/…`) | Condition ID | Severity | Enabled | vs the repository JSON |
+|---|---|---|---|---|---|
+| `avivops-error-logged` | `3685052804821006049` | `3685052804821007274` | ERROR | yes | identical |
+| `avivops-container-restarts` | `13864507005300211662` | `13864507005300209005` | ERROR | yes | identical, except the API omits `thresholdValue: 0` (the default) |
+| `avivops-left-running` | `3685052804821004748` | `3685052804821005973` | WARNING | yes | identical |
+
+All three: combiner `OR`, no user labels, one channel. Compared field by field, ignoring the server-set `name`s, `creationRecord`, `mutationRecord` and the channel list.
+- **Channel:** `projects/aviv-517610/notificationChannels/17344398727356126793`, `AvivOps email`, type `email`, enabled (the only channel; labels not read).
+- **Log-based metrics:** none.
+
+### GKE-owned, while paused (record only)
+- SSL certificate `mcrt-6c9eccf6-f518-4b10-8e07-eb7230289829`: managed, `api.avivops.com`, `ACTIVE`, **expires 2027-01-28T16:07:53Z**.
+- No forwarding rules, target proxies, URL maps, backend services, health checks or NEGs (all deleted with the Ingress at the last pause).
+- Firewall rules: GKE's `gke-avivops-92d32297-all` and `-vms`; the `default` network's four `default-allow-*` rules (`icmp`, `internal`, `rdp`, `ssh`; the last three from `0.0.0.0/0` except internal). None are ours to manage.
+
+### Kubernetes (namespace `avivops`)
+- **State: paused.** Deployment `avivops`: `replicas: 0`, image **`…/avivops:75b5b5172ab8`** (the M10 merge, `75b5b51`), revision 10, 8 old ReplicaSets (Kubernetes default history of 10). No Ingress, no pods.
+- **No `Secret` objects at all** (so no `helm.sh/release.v1` yet); one ConfigMap, `kube-root-ca.crt`.
+- Every object below has the label `app.kubernetes.io/name: avivops` and kubectl's `last-applied-configuration` annotation, and **no Helm labels or annotations**:
+
+  | Object | Created | Live vs `deploy/k8s/` |
+  |---|---|---|
+  | Namespace `avivops` | 2026-12-14T13:58:07Z | same |
+  | ServiceAccount `avivops` | 2026-12-14T13:58:08Z | same |
+  | SecretProviderClass `avivops-secrets` | 2026-12-14T13:58:09Z | same |
+  | Deployment `avivops` | 2026-12-14T13:58:09Z | `replicas` 0 (file: 1) and the image tag (file: bootstrap tag `ef5a8ee13eb3`): both expected, set by `deploy.sh`. Autopilot added `autopilot.gke.io/resource-adjustment` (adds `ephemeral-storage: 1Gi` request and limit) and `autopilot.gke.io/warden-version` |
+  | Service `avivops` | 2026-12-14T13:58:10Z | same (`cloud.google.com/neg: {"ingress":true}`, `backend-config: {"default": "avivops"}`) |
+  | BackendConfig `avivops` | 2026-12-14T16:07:48Z | same |
+  | ManagedCertificate `avivops` | 2026-12-14T16:07:50Z | same; status `Active`, certificate `mcrt-6c9eccf6-…` |
+  | FrontendConfig `avivops` | 2026-12-14T16:07:50Z | same |
+  | Ingress `avivops` | — | absent (paused), as expected |
 
 ## Differences from 01 (filled in by M11.3)
 *Empty until M11.3.*
