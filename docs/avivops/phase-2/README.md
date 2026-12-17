@@ -78,3 +78,11 @@ Phase 1's docs use "Phase 2" loosely for the later product work in [02-architect
 
 ## Git and session workflow
 Unchanged from Phase 1: one branch and one PR per milestone (e.g. `avivops/m12-terraform-bootstrap`), one commit per subtask with tests passing, you merge, one new session per milestone, Step B (milestone plan) and Step C (subtask) approvals inside each milestone. Each milestone's Step B plan becomes `05-m11-plan.md`, `06-m12-plan.md`, … in this folder.
+
+**Hand-off at the end of every milestone (as in Phase 1):** after the milestone's PR is open, the session ends with a short prompt to paste into the next milestone's new session. The prompt covers:
+- what is merged, and a one-line summary of what this milestone built;
+- the live state (paused or live) and any dated items, such as the certificate renewal from 2026-12-29 (expiry 2027-01-28);
+- which milestone to start, and the docs to read first, including this milestone's plan and its "carried forward" notes;
+- the workflow: the branch name, the Step B plan to approve before any code, one subtask at a time with pytest + ruff, one commit and a short report per subtask, then wait for "continue";
+- reminders specific to the next milestone (cost, manual steps, safety guards);
+- the closing step: write the prompt for the milestone after it.
