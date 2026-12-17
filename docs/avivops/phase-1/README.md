@@ -2,6 +2,7 @@
 
 > Step A (initial assessment) · 2026-12-13 · **Status: architecture D1–D13 and roadmap M0–M10 approved 2026-12-13** (with the amendments recorded below). **Phase 1 complete: M0–M10 done 2026-12-15.**
 > This folder is new and separate from the engine's own docs (`docs/PLAN.md`, `docs/phases.md`), which were not modified.
+> **Phase 2** (GitOps-style deployment with Terraform, Helm and GitHub Actions): [`../phase-2/`](../phase-2/README.md).
 
 | Document | Content |
 |---|---|
