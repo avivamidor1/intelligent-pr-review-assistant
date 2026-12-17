@@ -1,0 +1,80 @@
+# AvivOps — Phase 2 documentation: GitOps-style backend deployment
+
+> Step A (assessment and plan) · 2026-12-17 · **Status: approved 2026-12-18.** Decisions P1–P9 and the answers to Q1–Q3 below are approved; each milestone's Step B plan confirms the details against the live project.
+> Phase 1 (M0–M10, complete 2026-12-15) is in [`../phase-1/`](../phase-1/README.md). Its documents were not changed, except a pointer to this folder.
+
+| Document | Content |
+|---|---|
+| [01-assessment.md](01-assessment.md) | What Phase 1 left in place, every GCP and cluster resource and who created it, and the gap to Phase 2 |
+| [02-architecture.md](02-architecture.md) | Proposed architecture, diagrams, decisions D14–D25, security, failure handling, what stays out of scope |
+| [03-roadmap.md](03-roadmap.md) | Milestones M11–M17 with tasks, dependencies, acceptance criteria and tests; the representative-change test matrix; progress tracker |
+| [04-manual-prerequisites.md](04-manual-prerequisites.md) | **Everything that stays manual**, why, and what you do by hand during Phase 2 (bootstrap apply, imports, adoption) |
+
+---
+
+## The requirement (as received)
+
+> **Phase 2: GitOps-style backend deployment automation.** Enable fully automated deployment and lifecycle management (updates, etc.) of the entire backend (GCP and Kubernetes resources) based on a declarative specification in GitHub, using standard tools (GitHub Actions, Terraform, Helm). All operations are triggered by changes in the manifests in GitHub, minimizing the need to manage anything manually via the GCP console (or CLI).
+> 1. Terraform for the GKE cluster and related GCP resources
+> 2. Helm for the backend workload itself
+> 3. GitHub Actions to trigger both
+> 4. Test representative configuration changes triggered by changes in the manifests in GitHub.
+>
+> Notes: image build + push remains as it is, but `deploy/deploy.sh` is replaced, and the GCP resources that were created manually are covered by automation. Document backend resources that need to be pre-configured manually (e.g. DNS domain) — automate as much as possible.
+
+## Summary
+
+### What we have (from Phase 1)
+- A working, tested service on GKE Autopilot behind `https://api.avivops.com`, **paused by default** (no Ingress, 0 pods).
+- Keyless CI/CD: `ci.yml` on PRs; `deploy.yml` on merge (CI → build → smoke test → push `:<sha12>` → `deploy/deploy.sh`); `e2e.yml` after every deploy. Workload Identity Federation, actions pinned by SHA, one concurrency group.
+- In-cluster objects as plain YAML in `deploy/k8s/`, with offline policy tests. 843 offline tests in all.
+
+### What is missing
+- **Every GCP resource was created by hand** with `gcloud` or the console (cluster, Artifact Registry, secrets and their IAM, static IP, DNS record, WIF and the deploy service account, alert policies). Nothing describes them declaratively, nothing detects drift.
+- The in-cluster deploy is an imperative script (`deploy.sh`) that **reads the paused/live state from the cluster** and keeps it, instead of applying a state declared in Git.
+
+### Proposed approach (details in 02)
+- **Terraform owns GCP, Helm owns the cluster, GitHub Actions triggers both.** No tool manages another tool's objects.
+- Two Terraform roots: `infra/bootstrap/` (state bucket, CI identities; **you** apply it, rarely) and `infra/production/` (everything else; **CI** applies it on merge).
+- **Adopt, don't recreate:** existing resources are imported into Terraform and adopted by Helm; the acceptance bar is "no changes".
+- One pipeline on merge: **infra apply → build/push (unchanged) → `helm upgrade`** → E2E. `terraform plan` and `helm template` on every PR.
+- **The paused/live state is declared in Git** (`live: false` in the Helm values). Resuming for a demo is a PR.
+
+### Recommended order
+M11 baseline & inventory → M12 Terraform bootstrap → M13 Terraform production stack (imports) → M14 Terraform in CI → M15 Helm chart (offline) → M16 Helm in CI (adoption + `deploy.sh` removed) → M17 representative changes, runbook and docs.
+Same principle as Phase 1: **offline first, then a no-op against the real thing, then real changes.**
+
+---
+
+## Decisions (taken 2026-12-17, from the recommendations)
+
+| # | Question | Decision | Where |
+|---|---|---|---|
+| P1 | Who owns the paused/live state? | **Git**: `live: true/false` in `deploy/helm/values-production.yaml`. E2E's temporary resume is the one documented, self-reverting exception | D22 |
+| P2 | Image tag | Unchanged: **`<sha12>` of the merge commit**, built on every deploy, passed to Helm with `--set image.tag=…`; no bot commits to `main` | D23 |
+| P3 | Who applies `infra/bootstrap`? | **You, from your laptop.** The CI identities can't create or widen themselves | D15 |
+| P4 | Approval gate before `terraform apply` | **None besides the reviewed PR plan**, plus `prevent_destroy` / `deletion_protection` on what can't be lost (as Phase 1 decided for deploys) | D20 |
+| P5 | Alert policies | **The JSON files in `deploy/monitoring/` stay the source**, loaded with `jsondecode` in Terraform; their offline tests keep working. Confirmed or revised in M13 Step B after a trial | D24 |
+| P6 | Notification channel and budget | **Stay manual**, referenced by ID. The repository is public (the email address would be published) and the budget needs billing-account rights | D24, 04 |
+| P7 | `terraform plan` on PRs | A **read-only planner service account** through WIF; the job always runs and finishes quickly when `infra/**` didn't change, so it can be a required check | D19, D20 |
+| P8 | Staging environment | **None**, as in Phase 1. Terraform applies straight to production; P4's guards cover the risk | D25 |
+| P9 | Naming | Milestones **M11–M17**, docs in `docs/avivops/phase-2/`, a pointer in `docs/PLAN.md` §16 | — |
+
+## Questions answered (2026-12-18)
+
+| # | Question | Needed by | Decision |
+|---|---|---|---|
+| Q1 | Run a weekly scheduled `terraform plan` to report drift (free, read-only)? | M14 | **Yes**: weekly, read-only, report only, never apply (M14.5) |
+| Q2 | Exact Terraform and Helm versions | M11 | **The latest stable releases**, chosen and pinned in M11 (locally and in CI) |
+| Q3 | Use the certificate-renewal live window (from 2026-12-29, before 2027-01-28) for M16/M17's live tests? | M16 | **Yes, if the timing aligns**: one live window instead of two; otherwise separate windows |
+
+## Not in Phase 2
+
+Phase 1's docs use "Phase 2" loosely for the later product work in [02-architecture.md §9](../phase-1/02-architecture.md#9-phase-1-vs-future-extensions) (durable queue, database, multiple replicas, Gateway API instead of Ingress, Check Runs). **None of that is in this Phase 2.** The service, the image and the edge (Ingress + ManagedCertificate) stay as they are; only how they are described and deployed changes. Also out: Argo CD / Flux, a staging cluster, Terraform for GitHub settings, Binary Authorization.
+
+## Current status (2026-12-18)
+- ✅ Step A written (this folder) and approved: P1–P9 as written, Q1–Q3 answered above.
+- ⬜ M11–M17 not started.
+
+## Git and session workflow
+Unchanged from Phase 1: one branch and one PR per milestone (e.g. `avivops/m12-terraform-bootstrap`), one commit per subtask with tests passing, you merge, one new session per milestone, Step B (milestone plan) and Step C (subtask) approvals inside each milestone. Each milestone's Step B plan becomes `05-m11-plan.md`, `06-m12-plan.md`, … in this folder.
