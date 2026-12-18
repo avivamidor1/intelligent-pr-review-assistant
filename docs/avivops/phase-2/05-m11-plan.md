@@ -226,8 +226,35 @@ All three: combiner `OR`, no user labels, one channel. Compared field by field, 
   | FrontendConfig `avivops` | 2026-12-14T16:07:50Z | same |
   | Ingress `avivops` | — | absent (paused), as expected |
 
+### M11.3: reconciled with 01 (me, 2026-12-18)
+- 15 differences below; none contradicts an approved decision (P1–P9, D14–D25), so no decision is reopened. Two feed M12 Step B directly: `cloudresourcemanager` (#1) and the per-workflow WIF trust (#6).
+- 01 updated in place: header, every §2 row (marked), §3's import count. 04 P-4: automatic renewal confirmed.
+- Your answer: both user bindings are expected.
+
 ## Differences from 01 (filled in by M11.3)
-*Empty until M11.3.*
+**Every resource in 01 §2.1–2.2 exists as described**: no resource is missing, renamed or in another location, and nothing exists that 01 should have listed and didn't. The differences are corrections of stale statements and settings 01 didn't record. Each one is marked *Verified 2026-12-18 (M11)* in 01.
+
+| # | Area | 01 said | Live (2026-12-18) | Kind | Matters for |
+|---|---|---|---|---|---|
+| 1 | APIs | the ten APIs Phase 1 enabled | all ten on; **`cloudresourcemanager` off**; 33 others on (defaults, GKE) | addition | M12: whether to enable it (Terraform's project-level IAM and `google_project_service` usually call it) |
+| 2 | Imports | "~20 resources to import" | **28**: 10 APIs + 6 bootstrap (pool, provider, SA, 3 SA bindings) + 12 production (AR, cluster, 3 secrets, 3 secret bindings, IP, A record, 3 policies) | correction | M12/M13 acceptance counts |
+| 3 | Secrets | name, replication not stated | automatic replication, **label `app: avivops`** on all three | addition | M13: the label must be in code, or the plan shows a change |
+| 4 | WIF provider | condition: repository ID, `main`, `deploy.yml`/`e2e.yml`, `production` | same, written with `workflow_ref.startsWith('…/deploy.yml@')` / `e2e.yml@`; five mapped attributes; no allowed audiences; display names on pool and provider | addition (exact text) | M12: the import block, verbatim |
+| 5 | `github-deployer` | "AR writer on `avivops`, `container.developer`" | those two (the writer **at repository level**) **plus `iam.workloadIdentityUser` on the SA** for the principal set `attribute.repository_id/1451926991`; display name `GitHub Actions deploy (AvivOps)`; no user keys | addition | M12: three bindings, not two; which root holds the repository-level one (M11.4) |
+| 6 | WIF trust | the condition restricts workflows | the SA binding trusts the **whole repository** (`repository_id`); the provider's condition is what narrows it to `main`/`production`/two workflows | **risk for M12** | M12/D19: a `principalSet` is **pool-wide**, not per provider. A new provider in pool `github` that maps `repository_id` (e.g. the planner's, which accepts any ref) would let a PR workflow impersonate `github-deployer`. M12 must either put new providers in a separate pool, or narrow `github-deployer`'s binding (e.g. to an attribute only its provider maps), and prove it |
+| 7 | Cluster | Autopilot, regional, Regular, Secret Manager add-on | same; also `default` network, public endpoint without authorized networks, DNS endpoint with external traffic off, no maintenance window, no labels, tier `STANDARD` | addition | M13: the import; R7 (a maintenance window) is a real addition, not a change of an existing one |
+| 8 | DNS zone | public zone, read by Terraform | public, **DNSSEC on** | addition | none (data source only; must stay manual) |
+| 9 | Domain | "check the auto-renew setting" (04 P-4) | **automatic renewal on**, expires 2027-12-13 | resolved | 04 P-4 updated |
+| 10 | AR repository | repo + cleanup policy | cleanup active (not dry run), identical to the JSON; description `AvivOps service images`; scanning off | addition | M13 |
+| 11 | Alert policies | created from the JSON files | identical to the files; the API omits `thresholdValue: 0` | confirmed (one detail) | M13: the `jsondecode` mapping must treat a missing `thresholdValue` as 0 |
+| 12 | Deployed image | (not in 01; M10 recorded `5aa1878e9eb2`) | `75b5b5172ab8` (the M10 merge's deploy), revision 10 | stale elsewhere | M16: the adoption starts from this tag (or whatever is deployed then) |
+| 13 | Kubernetes objects | applied with `kubectl apply` | all match the files except replicas/image; kubectl's last-applied annotation on each; Autopilot's `resource-adjustment` annotation on the Deployment; no Helm metadata; **no `Secret` objects** | addition | M16: adoption metadata; Helm's first release Secret will be the namespace's first Secret |
+| 14 | GKE-owned | certificate, LB, NEGs, health checks | while paused only the certificate (`ACTIVE`, expires 2027-01-28) and GKE's firewall rules exist | confirmed | none |
+| 15 | Project IAM | (not in 01) | Google service agents; the Compute Engine default SA with `roles/editor`; two user bindings (`roles/owner`, `roles/editor`), **confirmed expected by you** | addition | none: not managed by Terraform (bootstrap adds only `_iam_member`s, never an authoritative policy) |
+
+**Observations, not differences, outside Phase 2's scope:** the `default` network's `default-allow-ssh` and `default-allow-rdp` rules are open to `0.0.0.0/0`, and the Compute Engine default SA (used by Autopilot's nodes) has `roles/editor`. Both are GCP project defaults; nothing of ours uses SSH/RDP. Recorded only; changing them isn't part of Phase 2.
+
+**Not checked (by design):** the budget (P6; its API is off), the GitHub settings in 01 §2.3 (not GCP; unchanged since M9/M10).
 
 ## Inputs for M12/M13 (filled in by M11.4)
 *Empty until M11.4.*
