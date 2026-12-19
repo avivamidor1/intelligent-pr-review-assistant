@@ -1,6 +1,6 @@
 # 05 — M11 plan (Step B): baseline & inventory
 
-> Written 2026-12-18 · **Status: approved 2026-12-18, decisions 1–7 as written; in progress.**
+> Written 2026-12-18 · **Status: done 2026-12-18 (M11.0–M11.5).** Approved 2026-12-18, decisions 1–7 as written.
 > Branch: `avivops/m11-baseline-inventory` (from `main` at `72933eb`).
 > **M11 is read-only.** Against GCP and the cluster it runs only `describe`, `list`, `get-iam-policy` and `kubectl get`. Nothing is created, changed or deleted, and nothing is billed.
 
@@ -114,6 +114,18 @@ Any Terraform or Helm code (M12, M13, M15); enabling an API (e.g. Billing Budget
 - Raw output: 50 files in `~/.avivops/m11-inventory/` (folder `700`, files `600`), outside the repository.
 - No personal data read into the summary: project IAM filtered to service accounts (user members by role only), the channel and the domain by projection only. No secret value read (`versions list` is metadata only), no Kubernetes `Secret` read as YAML (there are none).
 - First findings for M11.3/M11.4: `cloudresourcemanager` is not enabled; the secrets carry a label `app: avivops`; the deployed image is now `75b5b5172ab8`; the WIF provider has a display name and no audiences; the cluster has no maintenance window and no labels.
+
+### M11.5: docs and PR (me, 2026-12-18)
+- Phase 2 README (status, this file in the table), roadmap M11 ✅ as built.
+- **Every M12 design question stays open** (your instruction): M12 Step B presents each with its alternatives and trade-offs, checked against the current Google and Terraform docs, for your explicit approval before any code.
+
+### Carried forward from M11
+- **M12 Step B:** the seven open questions in [Inputs for M12/M13](#open-questions-for-m12-step-b), each with alternatives, trade-offs and your approval.
+- **From 2026-12-29, before 2027-01-28:** certificate renewal (live window), plus Phase 1's deferred live-path deploy and live rollback (README Q3: possibly together with M16/M17).
+- **Before 2027-03-15:** renew the E2E token.
+- **Raw inventory** in `~/.avivops/m11-inventory/` (local only); M12/M13 re-read the live state before writing import blocks anyway.
+- **Observations outside Phase 2:** `default-allow-ssh`/`-rdp` open to the internet on the `default` network; the Compute Engine default SA has `roles/editor`.
+- Anthropic spend limit still not set (from M10).
 
 ## Inventory (filled in by M11.2)
 Read 2026-12-18 with the approved commands only (read-only, free). Raw output: `~/.avivops/m11-inventory/` (`chmod 700`/`600`, not committed). One deviation from the command list: the first project-IAM filter (a regex) matched nothing, so it was re-run with `bindings.members:serviceAccount OR bindings.members:principal`, plus the **roles** (not the names) of user members. `kubectl get -o yaml` doesn't print `managedFields`, so field managers weren't read.

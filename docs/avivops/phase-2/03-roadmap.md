@@ -21,7 +21,7 @@ flowchart LR
 
 | # | Milestone | Status | Changes the live system? |
 |---|---|---|---|
-| M11 | Baseline & inventory | ⬜ | No (read-only commands) |
+| M11 | Baseline & inventory | ✅ 2026-12-18 | No (read-only commands) |
 | M12 | Terraform bootstrap | ⬜ | Yes: new bucket, 2 service accounts, WIF providers; existing pool/provider/deployer imported unchanged |
 | M13 | Terraform production stack (imports) | ⬜ | Only Terraform state (imports); no resource changes |
 | M14 | Terraform in CI | ⬜ | Workflows; the first CI apply is a no-op |
@@ -45,6 +45,7 @@ M15 can be developed in parallel with M12–M14 (it's offline), but it merges be
 - **Deliverables:** `05-m11-plan.md` with the inventory; updated 01 if needed.
 - **Acceptance:** every resource in 01 §2 is confirmed (or corrected) with its identifier and the settings Terraform must reproduce.
 - **Testing:** none (docs). `uv run pytest` still green.
+- **As built (2026-12-18, [05-m11-plan.md](05-m11-plan.md)):** M11.1 Terraform 1.17.3 / Helm 4.3.3 (brew, pinned); M11.2 inventory with read-only commands only (raw output kept outside the repository); M11.3 15 differences, none in what exists, 01 and 04 corrected; M11.4 28 import IDs checked against provider 8.12.0, and seven open questions left for M12 Step B (WIF pool design: three pools recommended, undecided; `cloudresourcemanager` is off; the root of the repository-level AR binding; the API split; the state bucket; the provider pin; the new identities' roles). 843 passed, `ruff check .` clean.
 
 ## M12 — Terraform bootstrap
 
