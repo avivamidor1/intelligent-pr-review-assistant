@@ -19,7 +19,7 @@ An item stays manual for one of four reasons:
 | P-1 | GCP project `aviv-517610`, Owner access for you | A | ✅ Phase 1 | Terraform references the project; it never creates or deletes it |
 | P-2 | Billing account linked to the project | B | ✅ Phase 1 | |
 | P-3 | Budget ₪70/month with email alerts | D (billing-account rights) | ✅ M6.3 / M10.3 | Not in Terraform (P6) |
-| P-4 | Domain `avivops.com` registered (Cloud Domains) | B | ✅ before M7 | Renewal is a payment; check the auto-renew setting |
+| P-4 | Domain `avivops.com` registered (Cloud Domains) | B | ✅ before M7 | Renewal is a payment. **Automatic renewal is on**; the registration expires 2027-12-13 (checked 2026-12-18, M11) |
 | P-5 | Cloud DNS zone `avivops-com` | B (created by the registration, tied to its name servers) | ✅ before M7 | Terraform **reads** it (data source) and manages only the `api` A record |
 | P-6 | CAA: none, or allowing `pki.goog` | B | ✅ M7 | Only matters if CAA records are ever added |
 | P-7 | GitHub App (permissions, events, webhook URL `https://api.avivops.com/webhooks/github`), its private key and webhook secret | B | ✅ M3 / M7.5 | No Terraform provider manages GitHub App registration |

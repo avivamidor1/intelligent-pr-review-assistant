@@ -9,6 +9,7 @@
 | [02-architecture.md](02-architecture.md) | Proposed architecture, diagrams, decisions D14–D25, security, failure handling, what stays out of scope |
 | [03-roadmap.md](03-roadmap.md) | Milestones M11–M17 with tasks, dependencies, acceptance criteria and tests; the representative-change test matrix; progress tracker |
 | [04-manual-prerequisites.md](04-manual-prerequisites.md) | **Everything that stays manual**, why, and what you do by hand during Phase 2 (bootstrap apply, imports, adoption) |
+| [05-m11-plan.md](05-m11-plan.md) | M11: tool versions, the verified live inventory, the differences from 01, the import IDs and the open questions for M12/M13 |
 
 ---
 
@@ -68,13 +69,24 @@ Same principle as Phase 1: **offline first, then a no-op against the real thing,
 | Q2 | Exact Terraform and Helm versions | M11 | **The latest stable releases**, chosen and pinned in M11 (locally and in CI) |
 | Q3 | Use the certificate-renewal live window (from 2026-12-29, before 2027-01-28) for M16/M17's live tests? | M16 | **Yes, if the timing aligns**: one live window instead of two; otherwise separate windows |
 
+## Tool versions (pinned, M11.1)
+
+| Tool | Version | Installed with | Pinned where |
+|---|---|---|---|
+| Terraform | **1.17.3** | `brew install hashicorp/tap/terraform` (not in Homebrew core) + `brew pin terraform` | locally (brew); `required_version = "1.17.3"` in both roots (M12/M13); CI setup step (M14) |
+| Helm | **4.3.3** | `brew install helm` + `brew pin helm` | locally (brew); CI (M15) |
+| Google provider `hashicorp/google` | **8.12.0** (latest on 2026-12-18) | `terraform init` | `required_providers` + the committed `.terraform.lock.hcl` (M12) |
+
+Upgrades are a normal PR that moves the local and CI versions together (04 §4).
+
 ## Not in Phase 2
 
 Phase 1's docs use "Phase 2" loosely for the later product work in [02-architecture.md §9](../phase-1/02-architecture.md#9-phase-1-vs-future-extensions) (durable queue, database, multiple replicas, Gateway API instead of Ingress, Check Runs). **None of that is in this Phase 2.** The service, the image and the edge (Ingress + ManagedCertificate) stay as they are; only how they are described and deployed changes. Also out: Argo CD / Flux, a staging cluster, Terraform for GitHub settings, Binary Authorization.
 
 ## Current status (2026-12-18)
 - ✅ Step A written (this folder) and approved: P1–P9 as written, Q1–Q3 answered above.
-- ⬜ M11–M17 not started.
+- ✅ **M11 Baseline & inventory** ([05-m11-plan.md](05-m11-plan.md)): Terraform 1.17.3 and Helm 4.3.3 installed and pinned; every resource in 01 §2 verified read-only (no differences in what exists, 15 settings/records corrected or added); 28 import IDs; **seven open questions for M12 Step B**, all undecided (the WIF pool design among them).
+- ⬜ M12–M17 not started. Workload paused; certificate renewal from 2026-12-29 (expiry 2027-01-28).
 
 ## Git and session workflow
 Unchanged from Phase 1: one branch and one PR per milestone (e.g. `avivops/m12-terraform-bootstrap`), one commit per subtask with tests passing, you merge, one new session per milestone, Step B (milestone plan) and Step C (subtask) approvals inside each milestone. Each milestone's Step B plan becomes `05-m11-plan.md`, `06-m12-plan.md`, … in this folder.
