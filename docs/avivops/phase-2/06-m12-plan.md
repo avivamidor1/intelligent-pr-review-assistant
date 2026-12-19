@@ -1,6 +1,6 @@
 # 06 — M12 plan (Step B): Terraform bootstrap
 
-> Written 2026-12-19 · **Status: M12.0 committed 2026-12-19.** After review you asked for three points to be investigated (the Compute Engine default SA's access to the state bucket; a repository-level Artifact Registry grant; the E2E cost and the return to paused), and **approved the four resulting adjustments 5a, 5b, 7 and 12** (2026-12-19), written in below and marked *Adjusted 2026-12-19*. Nothing below is built yet; no Terraform has been applied and nothing in GCP has changed.
+> Written 2026-12-19 · **Status: M12.0 committed 2026-12-19; amended by M12.0b the same day.** After review you asked for three points to be investigated (the Compute Engine default SA's access to the state bucket; a repository-level Artifact Registry grant; the E2E cost and the return to paused), and approved the four resulting adjustments 5a, 5b, 7 and 12 (marked *Adjusted 2026-12-19*). Then, after a "solo-project, avoid over-engineering" review, you **approved trims** (marked *Trimmed 2026-12-19, M12.0b*): 5a withdrawn (accepted risk); the custom DNS and AR roles replaced by predefined roles (AR still on the repository only); CI plans **production only** (D20 amended), so the planner's roles shrink from 12 to 8; the `workflow_ref` caller clause and the bucket lifecycle rule dropped; the policy tests limited to the essentials. Nothing below is built yet; no Terraform has been applied and nothing in GCP has changed.
 > Branch: `avivops/m12-terraform-bootstrap` (from `main` at `8aa2ba4`).
 > **M12 changes live identities.** The existing pool `github`, provider `github-actions` and `github-deployer` with its three bindings are imported **with no change**; everything else is new. The apply is yours, from your laptop (P3, D15, 04 N-2).
 
@@ -61,7 +61,7 @@ Google's pages now redirect from `cloud.google.com` to `docs.cloud.google.com` (
 | 30-day soft delete | Deleting a pool deletes its providers and its identities **lose access**; a pool or provider can be **undeleted for 30 days**; **its ID can't be reused until it's permanently deleted**. While a pool is deleted, existing tokens stop working; if undeleted, they work again. Whether a soft-deleted pool counts toward a limit: not stated. Google suggests **disabling** instead of deleting. | S4, S14 |
 | `job_workflow_ref` for a reusable workflow | In a job of a reusable workflow, **`job_workflow_ref` is the called workflow**, `OWNER/REPO/.github/workflows/infra.yml@refs/heads/main`; *"the `workflow`, `ref`, and other attributes describe the caller workflow"*. `environment` is the called job's environment, and `sub` then is `repo:…:environment:production` (no `job_workflow_ref` in the default `sub`). | S7 |
 | Mapping it | Any claim can be mapped; Google and the auth action both say to **map a claim before asserting on it**: `attribute.job_workflow_ref = assertion.job_workflow_ref`, then `assertion.job_workflow_ref == '…'` in the condition. Google gives no `job_workflow_ref` example of its own. | S6, S8 |
-| Not explicit in the docs | That `workflow_ref` is the **caller** in a reusable workflow (S7 says the caller's "`workflow`, `ref`, and other attributes", and its example token has no `workflow_ref`). It matters twice below; M14's first run confirms it. | S7 |
+| Not explicit in the docs | That `workflow_ref` is the **caller** in a reusable workflow (S7 says the caller's "`workflow`, `ref`, and other attributes", and its example token has no `workflow_ref`). It matters for the consequence below; nothing in the new conditions relies on it any more (M12.0b). | S7 |
 
 **Consequence for today's provider (important, already true):** when `deploy.yml` calls a reusable `infra.yml` (M14), that job's token has `workflow_ref = …/deploy.yml@refs/heads/main`, `ref = refs/heads/main` and `environment = production`, so **`github-actions`' existing condition admits it**, and through the pool-wide binding it could impersonate `github-deployer`. That isn't an escalation (`deploy.yml` can already do that) but it shows why a new provider must not join pool `github`: anything it admits gets `github-deployer`.
 
@@ -74,19 +74,19 @@ Google's pages now redirect from `cloud.google.com` to `docs.cloud.google.com` (
 | D | Direct resource access (`principal://` in resource IAM, no service accounts) | Google's preferred model for new setups | Rebuilds Phase 1's working auth; out of Phase 2's scope |
 
 **Recommendation: A**, with:
-- **Pool `github-terraform`**, provider `github-terraform` (display names `GitHub Actions: Terraform apply`, 30 characters). Mapping: `google.subject = assertion.sub`, `attribute.repository_id`, `attribute.ref`, `attribute.environment`, `attribute.workflow_ref`, `attribute.job_workflow_ref`. Condition:
+- **Pool `github-terraform`**, provider `github-terraform` (display names `GitHub Actions: Terraform apply`, 30 characters). Mapping (only what the condition uses, plus the subject): `google.subject = assertion.sub`, `attribute.repository_id`, `attribute.ref`, `attribute.environment`, `attribute.job_workflow_ref`. Condition:
   ```
-  assertion.repository_id == '1451926991' && assertion.ref == 'refs/heads/main' && assertion.environment == 'production' && assertion.job_workflow_ref == 'avivamidor1/intelligent-pr-review-assistant/.github/workflows/infra.yml@refs/heads/main' && assertion.workflow_ref.startsWith('avivamidor1/intelligent-pr-review-assistant/.github/workflows/deploy.yml@')
+  assertion.repository_id == '1451926991' && assertion.ref == 'refs/heads/main' && assertion.environment == 'production' && assertion.job_workflow_ref == 'avivamidor1/intelligent-pr-review-assistant/.github/workflows/infra.yml@refs/heads/main'
   ```
-  The last clause (only `deploy.yml` may call `infra.yml` to apply) relies on the not-explicit "caller" semantics. If it's wrong, M14's first `infra-apply` **fails closed** (no access), and a one-line bootstrap PR drops the clause.
-- **Pool `github-planner`**, provider `github-planner` (`GitHub Actions: Terraform plan`, 29). Same mapping. Condition: repository ID **and** `assertion.job_workflow_ref.startsWith('avivamidor1/intelligent-pr-review-assistant/.github/workflows/infra.yml@')`, any ref (PR branches, the weekly drift run). Fork PRs and Dependabot are M14's to confirm (not stated in S7).
+  *Trimmed 2026-12-19 (M12.0b):* the earlier extra clause `assertion.workflow_ref.startsWith('…/deploy.yml@')` (only `deploy.yml` may call `infra.yml` to apply) is dropped. It relied on the not-explicit "caller" semantics, and `job_workflow_ref` + `main` + the `production` environment already pin the identity to one reviewed workflow on `main`; only you write workflows.
+- **Pool `github-planner`**, provider `github-planner` (`GitHub Actions: Terraform plan`, 29). Mapping: `google.subject`, `attribute.repository_id`, `attribute.job_workflow_ref`. Condition: repository ID **and** `assertion.job_workflow_ref.startsWith('avivamidor1/intelligent-pr-review-assistant/.github/workflows/infra.yml@')`, any ref (PR branches, the weekly drift run). Fork PRs and Dependabot are M14's to confirm (not stated in S7).
 - **Bindings:** each new SA's `roles/iam.workloadIdentityUser` → `principalSet://…/workloadIdentityPools/<its pool>/attribute.repository_id/1451926991`, the same shape as `github-deployer`'s; the provider's condition does the narrowing, as today.
 - **Guards:** `prevent_destroy` on all three pools and providers (a deleted `github` would stop Phase 1 deploys, and its ID would be blocked for 30 days). An offline test enforces: one provider per pool; each SA's `workloadIdentityUser` member names its own pool, and only that one; the imported provider's mapping and condition equal 05's text character for character.
 
 ### Decision 2 — `cloudresourcemanager.googleapis.com` (05 Q2)
 
 **What was verified:**
-- Project IAM is read and written through the Resource Manager API (`resourcemanager.projects.getIamPolicy/setIamPolicy`), which `google_project_iam_member` uses (S14). Bootstrap has project-level members (B5 + the new roles), so its plan reads them, and so does the planner's informational bootstrap plan (D20).
+- Project IAM is read and written through the Resource Manager API (`resourcemanager.projects.getIamPolicy/setIamPolicy`), which `google_project_iam_member` uses (S14). Bootstrap has project-level members (B5 + the new roles), so its plan reads them. (Since M12.0b only you plan bootstrap, locally; CI plans production only. Google still lists the API among those WIF pipelines need (S6), so it stays enabled for CI too.)
 - **Quota project:** ADC user credentials get the current `gcloud` project (`aviv-517610`) as their quota project by default, and *"the API … must be enabled in whatever project you specify"* (S9). For a service account, including by impersonation, *"the project associated with the service account is used"* (S9), again `aviv-517610`. So **both the laptop and CI need it enabled in `aviv-517610`.**
 - Google's WIF-for-pipelines page lists it among the APIs to enable: *IAM, Resource Manager, Service Account Credentials, Security Token Service* (S6).
 - Why M11's `gcloud projects get-iam-policy` worked without it: `gcloud` with user credentials and no `billing/quota_project` bills its own client project (consistent with S9; `billing/quota_project` is unset here).
@@ -100,7 +100,7 @@ Google's pages now redirect from `cloud.google.com` to `docs.cloud.google.com` (
 | | Option | For | Against |
 |---|---|---|---|
 | **a** | **Bootstrap**, naming the repository by its ID string | D15: every grant **to a CI identity** lives where only you apply; `github-terraform` can't widen or move `github-deployer` | Bootstrap depends on a resource production owns: in a rebuild from nothing, the first bootstrap apply fails on B6 until production has created the repository (re-apply bootstrap after production) |
-| b | Production, next to the repository | Resource-level IAM stays with its resource | CI's apply identity then holds the grant over another CI identity, and needs `setIamPolicy` on the repository (decision 7 deliberately doesn't give it that) |
+| b | Production, next to the repository | Resource-level IAM stays with its resource | CI's apply identity then holds, in code it applies, the grant over another CI identity (it has `setIamPolicy` on the repository through decision 7's `artifactregistry.admin`, but bootstrap keeps the grant where only you apply) |
 | c | Project-level `artifactregistry.writer` in bootstrap | No cross-root dependency | Widens `github-deployer` from one repository to all (a change to a live identity; not "import unchanged") |
 
 **Recommendation: (a)**, and 04 §6's rebuild order gains "re-apply bootstrap after the first production apply". Non-authoritative (`_iam_member`), so the production root's repository resource and this member never fight.
@@ -128,29 +128,23 @@ All imported (they're on). The import count becomes **30** (28 + `cloudresourcem
 | Location / class | **`us-central1`**, `STANDARD` | Same region as everything else; Google's sample uses `US` multi-region (more durability, nothing we need for a ~100 KB file) |
 | Access | `uniform_bucket_level_access = true`, `public_access_prevention = "enforced"` | S12 |
 | Versioning | `versioning { enabled = true }` | D16, S11 |
-| Lifecycle | delete a noncurrent version only when it is **≥ 30 days noncurrent and has ≥ 10 newer versions** (both conditions in one rule) | D16 ("not before 30 days"); always keeps the last 10 states |
-| Soft delete | `retention_duration_seconds = 604800` (7 days, the default), **declared** so it's managed | Pennies at most |
+| Lifecycle | **none** (*Trimmed 2026-12-19, M12.0b*: the earlier "≥ 30 days noncurrent and ≥ 10 newer versions" rule is dropped) | Noncurrent versions are kept indefinitely: a year of ~100 KB states is a few MB, free in practice. Satisfies D16 ("no deletion before 30 days") trivially |
+| Soft delete | **not declared**: the server default (7 days) stays (*Trimmed, M12.0b*) | Omitting the block keeps the server value in 8.12.0 (S14) |
 | Guards | `force_destroy = false`, `lifecycle { prevent_destroy = true }` | your instruction, D17 |
 | Encryption, labels | Google-managed key; no labels | |
-| Bucket IAM (non-authoritative members) | `github-terraform`: `roles/storage.objectAdmin`; `github-planner`: `roles/storage.objectViewer` + `roles/storage.bucketViewer` | Plans run with `-lock=false` (read-only); the bucket-level roles add nothing project-wide |
-| Convenience bindings (5a) | **`projectEditor` and `projectViewer` removed; `projectOwner` kept** | below |
+| Bucket IAM (non-authoritative members) | `github-terraform`: `roles/storage.objectAdmin`; `github-planner`: `roles/storage.objectViewer` | Plans run with `-lock=false` (read-only); the bucket-level roles add nothing project-wide. `bucketViewer` dropped (M12.0b): it was only for planning bootstrap in CI |
+| Convenience bindings | **left as Google creates them** (*Trimmed, M12.0b*: 5a withdrawn) | below |
 | Backend | `bucket = "aviv-517610-tfstate"`, `prefix = "bootstrap"` (production: `"production"`, M13) | |
 
-**5a — the Compute Engine default SA and project Editors (*Adjusted 2026-12-19*, approved).**
+**5a — the Compute Engine default SA and project Editors (*Adjusted 2026-12-19*, then *withdrawn 2026-12-19, M12.0b*: accepted risk).**
+- **Why withdrawn:** the state holds no secret values; the second Editor binding is expected (your confirmation in M11); from a node the default SA could only *read* state; and 5b below shows any Editor can reach `github-terraform` (and so the state) anyway. 5a would be a partial fix, done by hand, with drift Terraform can't see and a lock-out risk. **The risk is accepted and recorded** (here, and in 04/`infra/README.md` in M12.6): project Owners and Editors, including the Compute Engine default SA, can reach the state through the bucket's default convenience bindings. If 5b is ever done, this can be revisited.
+- The analysis that led to 5a, kept for the record:
 - **How project roles reach a bucket (verified):** `roles/editor` and `roles/owner` contain **no `storage.objects.*` permission** at project level (S15). Basic-role holders reach objects only through **convenience-value bindings in each bucket's own IAM policy**, which Google adds to every new bucket. With uniform access these are `legacyBucketOwner` + `legacyObjectOwner` for Owner and Editor principals (read, write and delete state) and `legacyBucketReader` + `legacyObjectReader` for Viewer principals. Google advises to *"generally avoid using convenience values in production"*, and they can be revoked per bucket (S16).
 - **The exposure today:** the Compute Engine default SA (`roles/editor`) and the second user binding (`roles/editor`) would get read/write on state through `projectEditor`. From Autopilot's nodes the SA's token carries only `devstorage.read_only`, `logging.write`, `monitoring`, `servicecontrol`, `service.management.readonly` and `trace.append` (S19), and scopes and IAM must both allow a call (S18): from a node it could **read** state, not write it or call Compute or IAM. Pods run as their KSA through Workload Identity, not as the node SA. The state holds no secret values (D18), and a tampered state can't make an apply do anything outside the reviewed code (an apply converges to the code; tampering shows as errors or unexpected plans).
-- **The adjustment:** in M12.4, **after the bucket exists and before the state is migrated into it**, you remove these four bindings **from this bucket only** (free; I give the exact commands):
-  ```
-  gcloud storage buckets remove-iam-policy-binding gs://aviv-517610-tfstate --member=projectEditor:aviv-517610 --role=roles/storage.legacyBucketOwner
-  gcloud storage buckets remove-iam-policy-binding gs://aviv-517610-tfstate --member=projectEditor:aviv-517610 --role=roles/storage.legacyObjectOwner
-  gcloud storage buckets remove-iam-policy-binding gs://aviv-517610-tfstate --member=projectViewer:aviv-517610 --role=roles/storage.legacyBucketReader
-  gcloud storage buckets remove-iam-policy-binding gs://aviv-517610-tfstate --member=projectViewer:aviv-517610 --role=roles/storage.legacyObjectReader
-  ```
-  First I read the bucket's policy (read-only) to confirm the defaults are as documented; if they differ, we stop and adjust the list. Afterwards I read it back. **`projectOwner` stays**: Owner has no object permissions of its own, so it is how *you* plan and apply.
-- **Why not in Terraform:** removing a binding needs an authoritative resource (`google_storage_bucket_iam_policy`/`_binding`), which this project doesn't use. Nothing re-adds convenience bindings to an existing bucket (they're set at creation, and the bucket has `prevent_destroy`), so a one-time manual step is enough. It's recorded in 04 (N-2) and in `infra/README.md`. Drift here would not show in a plan; the M12.4 read-back is the check.
-- **Rejected:** a customer-managed KMS key (Cloud Storage decrypts on the reader's behalf, so it doesn't stop a reader with object access); a customer-supplied key (CI would need it as a GitHub secret); IAM deny policies and a separate state project (new mechanisms, outside scope).
+- **What 5a would have done (not done):** remove the `projectEditor`/`projectViewer` convenience bindings from this bucket only, by hand with four `gcloud storage buckets remove-iam-policy-binding` commands after the apply, keeping `projectOwner` (Owner has no object permissions of its own, so it is how *you* plan and apply). Not expressible in Terraform without an authoritative IAM resource, which this project doesn't use.
+- **Also rejected:** a customer-managed KMS key (Cloud Storage decrypts on the reader's behalf, so it doesn't stop a reader with object access); a customer-supplied key (CI would need it as a GitHub secret); IAM deny policies and a separate state project (new mechanisms, outside scope).
 
-**5b — what 5a doesn't fix (carried forward, outside M12; approved 2026-12-19).** Any project **Editor** holds `iam.serviceAccounts.actAs` (S15), so it can start a VM running as `github-terraform` and reach state (and everything else that identity can do). That is a property of `roles/editor` itself: it applies to the second user binding, and to the Compute Engine default SA when used outside a node. The root fix is Google's GKE hardening guidance (S18): replace the default SA's `roles/editor` with `roles/container.defaultNodeServiceAccount` (or a dedicated node SA). It changes the identity Autopilot's nodes run as, so it is **not part of M12** (or Phase 2's scope): recorded under [Carried forward](#carried-forward-from-m12-step-b).
+**5b — the root cause, and why 5a was withdrawn (carried forward, outside M12; approved 2026-12-19).** Any project **Editor** holds `iam.serviceAccounts.actAs` (S15), so it can start a VM running as `github-terraform` and reach state (and everything else that identity can do). That is a property of `roles/editor` itself: it applies to the second user binding, and to the Compute Engine default SA when used outside a node. The root fix is Google's GKE hardening guidance (S18): replace the default SA's `roles/editor` with `roles/container.defaultNodeServiceAccount` (or a dedicated node SA). It changes the identity Autopilot's nodes run as, so it is **not part of M12** (or Phase 2's scope): recorded under [Carried forward](#carried-forward-from-m12-step-b).
 
 ### Decision 6 — Provider pin (05 Q6)
 
@@ -182,11 +176,9 @@ All imported (they're on). The import count becomes **30** (28 + `cloudresourcem
 - `roles/container.clusterAdmin` (15 permissions) manages clusters but **no Kubernetes objects**: `github-terraform` can't touch the workload.
 - Owner does **not** include `iam.serviceAccounts.getAccessToken`: you can't impersonate the new SAs from the laptop without granting yourself Token Creator.
 
-**Recommendation, `github-planner`** (project level unless noted; all read-only):
+**Recommendation, `github-planner`** (project level unless noted; all read-only). *Trimmed 2026-12-19 (M12.0b):* CI plans **production only** (D20 amended), so the roles that were there only to plan bootstrap are dropped: `roles/iam.securityReviewer`, `roles/iam.workloadIdentityPoolViewer`, `roles/iam.serviceAccountViewer` and the bucket's `roles/storage.bucketViewer`. The production root's only IAM reads are the secrets' policies, which `secretmanager.viewer` covers (`secretmanager.secrets.getIamPolicy`, S15). **7 project roles + 1 bucket role:**
 | Role | For |
 |---|---|
-| `roles/iam.securityReviewer` | every `getIamPolicy` (project, SAs, pools, buckets, repositories, secrets) |
-| `roles/iam.workloadIdentityPoolViewer`, `roles/iam.serviceAccountViewer` | bootstrap's pools, providers, SAs |
 | `roles/serviceusage.serviceUsageViewer` | `google_project_service` |
 | `roles/artifactregistry.reader` | the repository (also lets it pull images: public code anyway) |
 | `roles/container.clusterViewer` | the cluster's metadata only (5 permissions) |
@@ -194,32 +186,34 @@ All imported (they're on). The import count becomes **30** (28 + `cloudresourcem
 | `roles/compute.viewer` | the global address |
 | `roles/dns.reader` | the zone (data source) and the record |
 | `roles/monitoring.alertPolicyViewer` | the alert policies, **not the channel** |
-| on the bucket: `roles/storage.objectViewer`, `roles/storage.bucketViewer` | state (both prefixes) and the bucket itself |
+| on the bucket: `roles/storage.objectViewer` | state (both prefixes) |
 
-**`github-terraform`** (production root only; never bootstrap):
+The planner still gets **no basic role**: `roles/viewer` would expose the notification channel (your email) to PR code, and the narrow list costs seven items, not complexity.
+
+**`github-terraform`** (production root only; never bootstrap). *Trimmed 2026-12-19 (M12.0b):* predefined roles everywhere except Secret Manager; **one** custom role.
 | Role | For |
 |---|---|
 | `roles/serviceusage.serviceUsageAdmin` | the 7 production APIs |
-| **custom `avivopsRepositoryConfigEditor`** (`artifactregistry.repositories.{get,update}`), **granted on the `avivops` repository only**, from bootstrap next to B6 (*Adjusted 2026-12-19*) | the repository and its cleanup policies; **no** image push/download, IAM change or delete, and nothing on any other repository |
+| `roles/artifactregistry.admin`, **granted on the `avivops` repository only**, from bootstrap next to B6 | the repository and its cleanup policies. *Trimmed:* replaces the custom `avivopsRepositoryConfigEditor` (`get`+`update`) of the M12.0 adjustment. Accepted: through reviewed code CI could also push images to, change the IAM of, or delete this one repository (`prevent_destroy` in code); nothing on any other repository. Removes the open question whether `update` alone is enough for cleanup-policy changes |
 | `roles/container.clusterAdmin` | the cluster; no in-cluster access |
 | `roles/compute.publicIpAdmin` | the global address |
 | `roles/monitoring.alertPolicyEditor` | the alert policies |
-| **custom `avivopsSecretObjectAdmin`**: `secretmanager.secrets.{create,delete,get,list,update,getIamPolicy,setIamPolicy}` | secret objects and their IAM, **no `versions.*`** (principle 5: values stay unreadable to CI) |
-| **custom `avivopsDnsRecordAdmin`**: `dns.managedZones.{get,list}`, `dns.resourceRecordSets.{create,delete,get,list,update}`, `dns.changes.{create,get,list}` | the A record; can't delete or change the zone |
+| `roles/dns.admin` | the A record and the zone data source. *Trimmed:* replaces the custom `avivopsDnsRecordAdmin`. Accepted: CI could delete or change the zone through reviewed code; Terraform only *reads* the zone, and Cloud DNS won't delete a zone that still has records, so the remaining risk is a deliberate, reviewed change |
+| **custom `avivopsSecretObjectAdmin`**: `secretmanager.secrets.{create,delete,get,list,update,getIamPolicy,setIamPolicy}` | secret objects and their IAM, **no `versions.*`** (principle 5: CI can't simply read the Anthropic key or the App's private key). Honest limit: with `setIamPolicy` a compromised step could grant itself access and then read; that leaves a visible IAM change instead of a silent read |
 | on the bucket: `roles/storage.objectAdmin` | state read/write and the lock object |
 
-Not granted: any project-IAM admin role (D15), `iam.serviceAccounts.actAs` on the Compute Engine default SA, any project-level Artifact Registry role. Consequences: CI **can't create a new cluster** (Autopilot creation needs `actAs` on the node SA) **or a new repository** (the repository-level grant can't create it, and bootstrap's repository-level members need the repository to exist, like B6); a rebuild adds what's needed with a bootstrap PR, or you apply production locally (04 §6). Custom roles (three) have their own soft delete (7 days, name blocked up to 37: S14), so they get `prevent_destroy` too.
+Not granted: any project-IAM admin role (D15), `iam.serviceAccounts.actAs` on the Compute Engine default SA, any project-level Artifact Registry role. Consequences: CI **can't create a new cluster** (Autopilot creation needs `actAs` on the node SA) **or a new repository** (the repository-level grant can't create it, and bootstrap's repository-level members need the repository to exist, like B6); a rebuild adds what's needed with a bootstrap PR, or you apply production locally (04 §6). The custom role has its own soft delete (7 days, name blocked up to 37: S14), so it gets `prevent_destroy` too.
 
-*Alternatives:* D19's `roles/viewer` + `securityReviewer` for the planner (2 bindings instead of 12, but the channel email and 6,400 permissions); predefined `secretmanager.admin`/`dns.admin` for `github-terraform` (no custom roles, but secret values readable and the zone deletable); predefined `artifactregistry.admin` on the repository (no third custom role, but image push, IAM changes and delete); one custom role per identity with exact permissions (tightest, but each new resource type means discovering permissions by failed applies).
+*Alternatives:* D19's `roles/viewer` + `securityReviewer` for the planner (2 bindings instead of 8, but the channel email and 6,400 permissions); predefined `secretmanager.admin` for `github-terraform` (no custom role at all, but secret values directly readable by CI); custom roles for DNS and AR too (the M12.0 version: tighter, but more to maintain and an unverified permission set for AR).
 
-**What can't be proven in M12:** that these lists are *sufficient*. Bootstrap's plan runs as you. The planner's first real plan and `github-terraform`'s first (no-op) apply are M14's; write permissions are first exercised by M17's R5–R7 (R5 is the first test of whether `repositories.update` alone is enough to change the cleanup policies; the docs don't say). A missing permission fails the job (closed); the fix is a one-line bootstrap PR. **Insufficient is safe; excessive isn't**, so I'd rather start narrow.
+**What can't be proven in M12:** that these lists are *sufficient*. Bootstrap's plan runs as you. The planner's first real plan and `github-terraform`'s first (no-op) apply are M14's; write permissions are first exercised by M17's R5–R7. A missing permission fails the job (closed); the fix is a one-line bootstrap PR. **Insufficient is safe; excessive isn't.**
 
 ### Further decisions this plan needs
 
 8. **Laptop credentials for Terraform:** `gcloud auth application-default login` (Google's documented path; writes a refresh token to `~/.config/gcloud/`, quota project `aviv-517610`, which is why decision 2 comes first). *Alternative:* `export GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token)` per shell (1-hour token, nothing on disk; enough for one plan/apply). **Recommendation: ADC**, since M13.7 also runs locally; `gcloud auth application-default revoke` after M13 is optional.
 9. **The backend block arrives after the first apply.** `infra/bootstrap/` is committed without `backend.tf` (local state); after the apply, `backend.tf` (`gcs`, bucket, prefix `bootstrap`) is added and `terraform init -migrate-state` copies the state in (it prompts; answer `yes`) (S11, S13). The local `terraform.tfstate*` is then deleted by you. `.gitignore` gains `.terraform/`, `*.tfstate`, `*.tfstate.*`, `*.tfplan`, `crash.log`; the lock file is committed.
 10. **Import blocks are removed after the successful import** (M12.6). Kept, they'd fail a rebuild plan (*cannot import non-existent remote object*); their IDs stay recorded in 05.
-11. **Offline checks in M12, CI wiring in M14.** M12 adds `tests/avivops/test_infra_policy.py` (pure pytest on the `.tf` text: no new dependency, runs in today's `lint-test` job). `terraform fmt -check`/`validate` run locally in M12 and join CI in M14's `infra` job (it needs `setup-terraform` pinned by SHA and the job design there).
+11. **Offline checks in M12, CI wiring in M14.** M12 adds `tests/avivops/test_infra_policy.py` (pure pytest on the `.tf` text: no new dependency, runs in today's `lint-test` job), limited to the essentials (*Trimmed, M12.0b*; list in M12.3). `terraform fmt -check`/`validate` run locally in M12 and join CI in M14's `infra` job (it needs `setup-terraform` pinned by SHA and the job design there; `fmt`/`validate` still cover both roots, only `plan` is production-only).
 12. **M12.5's manual deploy run is not quite free** (*Adjusted 2026-12-19*, approved). *Actions → deploy → Run workflow* builds `main`'s HEAD (`8aa2ba4`, docs only since `75b5b51`), pushes `:8aa2ba4…`, and `deploy.sh` keeps the paused state (it rolls one pod out for a few minutes to prove the image, then scales back to 0). **`e2e.yml` then runs automatically** (`workflow_run`): resume, two reviews, `restore`. **Recommendation:** let it run. It proves `e2e.yml`'s three WIF logins with the imported identity too. *Alternative:* cancel the E2E run while its `state` job is still running (before the `e2e` job resumes anything): free, but only `deploy.yml` is proven.
     - **Cost (measured, not exact in advance):** Phase 1's last full run from paused took ~9 min of LB + pod ≈ **$0.006** (GCP) and two simple-path reviews ≈ **$0.015** (Anthropic, billed outside the GCP budget) (S19). The deploy's brief pod < $0.001; GitHub runners are free on a public repository; the extra image falls under the existing cleanup policy. **≈ $0.02–0.03 in all.** Actuals: the Anthropic Console's usage, GCP billing a day later.
     - **Return to paused: very likely, not guaranteed.** `restore` runs with `always()` whenever `state` succeeded (also after a failed or cancelled `e2e` job), pauses, then reads the state back and fails unless `paused`. Proven after a real failure and in full runs (M9); the cancel path is documented by GitHub but not observed live. **Gaps:** (i) `pause` attempts both steps independently, so if the Ingress deletion fails but the scale to 0 succeeds, the LB keeps billing (≈ $0.6/day) and the `avivops-left-running` alert (pod uptime > 3 h) **stays silent**: only the red run and GitHub's failure email signal it; (ii) if `restore` never runs (a GitHub outage, a force-cancel, which GitHub documents as bypassing `always()`: not re-checked today), the pod stays up and the alert fires after 3 h.
@@ -227,47 +221,48 @@ Not granted: any project-IAM admin role (D15), `iam.serviceAccounts.actAs` on th
 13. **Authentication proof without impersonation.** You can't mint tokens for the new SAs (Owner lacks `getAccessToken`), and granting yourself Token Creator would widen a live identity. M12 proves the new identities **exist with exactly the planned bindings** (`get-iam-policy`, read-only); M14 proves they **work**. The planner's "no secret values" is proven in M12 from the role definitions (S15, repeatable), and in M14 with the planner's own token through `secrets/…:testIamPermissions` for `secretmanager.versions.access` (reports the permission without reading anything).
 
 ## Expected first plan (M12.4)
-**11 to import, 32 to add, 0 to change, 0 to destroy** (*Adjusted 2026-12-19*: was 31 to add before decision 7's repository-level role).
+**11 to import, 26 to add, 0 to change, 0 to destroy** (*Trimmed 2026-12-19, M12.0b*: was 32 to add in M12.0).
 - Import (11): pool `github`, provider `github-actions`, `github-deployer`, its 3 bindings (B1–B6); APIs `iam`, `iamcredentials`, `sts`, `cloudresourcemanager`, `storage`.
-- Add (32):
+- Add (26):
   | Resource | Count |
   |---|---|
   | state bucket | 1 |
-  | bucket IAM members (`github-terraform` ×1, `github-planner` ×2) | 3 |
+  | bucket IAM members (`github-terraform` `objectAdmin`, `github-planner` `objectViewer`) | 2 |
   | WIF pools (`github-terraform`, `github-planner`) | 2 |
   | WIF providers (one per new pool) | 2 |
   | service accounts (`github-terraform`, `github-planner`) | 2 |
   | `workloadIdentityUser` members (one per new SA, its own pool) | 2 |
-  | custom roles (`avivopsSecretObjectAdmin`, `avivopsDnsRecordAdmin`, `avivopsRepositoryConfigEditor`) | 3 |
-  | project IAM members (`github-planner` 10, `github-terraform` 6) | 16 |
-  | repository IAM member (`github-terraform` → `avivopsRepositoryConfigEditor` on `avivops`) | 1 |
-- Not in the plan (manual, 5a): the four convenience bindings removed from the bucket after the apply.
+  | custom role (`avivopsSecretObjectAdmin`) | 1 |
+  | project IAM members (`github-planner` 7, `github-terraform` 6) | 13 |
+  | repository IAM member (`github-terraform` → `roles/artifactregistry.admin` on `avivops`) | 1 |
+- No manual IAM step after the apply (5a withdrawn).
 - **Any "change" on an imported resource stops us**: we fix the code, never the live resource, and re-plan.
 
 ## Subtasks (in order)
 
 | # | Who | Subtask | Output | Depends on |
 |---|---|---|---|---|
-| **M12.0** | me | Commit this plan (with your decisions recorded). | this file | your approval |
+| **M12.0** | me | Commit this plan (with your decisions recorded). ✅ `987a2ca` | this file | your approval |
+| **M12.0b** | me | Commit the trims (this amendment) and D20/D19 in 02. | this file, 02 | your approval |
 | **M12.1** | me | `infra/bootstrap/`: `versions.tf` (`required_version = "1.17.3"`, google `8.12.0`), `providers.tf`, `variables.tf` + `terraform.tfvars` (project, number, region, repository ID and name: IDs only), `apis.tf`, `bucket.tf`, `wif.tf` + `iam.tf` for the existing identities, `imports.tf` (B1–B6 + 5 APIs), `outputs.tf` (provider names, SA emails); `.gitignore`; `terraform init` (local, downloads the provider, no GCP call) + `providers lock` for both platforms; `fmt -check`, `validate`. | code, lock file | M12.0 |
-| **M12.2** | me | New identities: 2 pools, 2 providers, 2 SAs, 3 custom roles, their project, bucket and repository members and WIF bindings (decisions 1, 5, 7). `fmt`, `validate`. | code | M12.1 |
-| **M12.3** | me | `tests/avivops/test_infra_policy.py`: versions pinned; no `_iam_policy`/`_iam_binding`, no `google_service_account_key`, no `google_secret_manager_secret_version`; bucket guards (prevent_destroy, versioning, PAP, uniform access, `force_destroy = false`); `prevent_destroy` on pools/providers/SAs/custom roles; one provider per pool; each SA bound to its own pool only; imported mapping/condition = 05's text exactly; planner roles in a read-only allowlist (never `secretAccessor` or any `*.admin`); `github-terraform` has no project-level Artifact Registry role and the three custom roles hold exactly their listed permissions (no `secretmanager.versions.*`, no `dns.managedZones.{create,delete,update,setIamPolicy}`, no `artifactregistry.*` beyond `repositories.get/update`); no `@` except `iam.gserviceaccount.com` in `infra/`; the lock file present with 8.12.0. | tests | M12.2 |
-| **M12.4** | **you**, guided | (1) `gcloud services enable cloudresourcemanager.googleapis.com`; (2) `gcloud auth application-default login`; (3) `terraform init` → `plan -out` → we review it together (expect the numbers above) → `apply`; (4) **5a:** I read the bucket's IAM policy, you remove the four `projectEditor`/`projectViewer` convenience bindings, I read it back (`projectOwner` and the three members left); (5) I add `backend.tf`, you run `init -migrate-state` and delete the local state; (6) `plan` → **no changes**. Then I verify read-only: bucket settings, `keys list --managed-by=user` on all three SAs (empty), the pools/providers and their IAM, the deployer's three bindings unchanged. | live bootstrap, `backend.tf` | M12.3 |
+| **M12.2** | me | New identities: 2 pools, 2 providers, 2 SAs, 1 custom role, their project, bucket and repository members and WIF bindings (decisions 1, 5, 7). `fmt`, `validate`. | code | M12.1 |
+| **M12.3** | me | `tests/avivops/test_infra_policy.py`, **essentials only** (*Trimmed, M12.0b*): Terraform and provider versions pinned and the lock file present; no `_iam_policy`/`_iam_binding`, no `google_service_account_key`, no `google_secret_manager_secret_version`; bucket guards (prevent_destroy, versioning, PAP, uniform access, `force_destroy = false`); `prevent_destroy` on pools, providers, SAs and the custom role; one provider per pool, each SA bound to its own pool only; the imported mapping/condition = 05's text exactly; the planner holds no `*.admin`, `secretAccessor` or basic role, and the custom secrets role has no `secretmanager.versions.*`; no `@` except `iam.gserviceaccount.com` in `infra/`. | tests | M12.2 |
+| **M12.4** | **you**, guided | (1) `gcloud services enable cloudresourcemanager.googleapis.com`; (2) `gcloud auth application-default login`; (3) `terraform init` → `plan -out` → we review it together (expect the numbers above) → `apply`; (4) I add `backend.tf`, you run `init -migrate-state` and delete the local state; (5) `plan` → **no changes**. Then I verify read-only: bucket settings, `keys list --managed-by=user` on all three SAs (empty), the pools/providers and their IAM, the deployer's three bindings unchanged. | live bootstrap, `backend.tf` | M12.3 |
 | **M12.5** | **you**, guided | *Actions → deploy → Run workflow* on `main` (paused path), then its automatic E2E (decision 12, ≈ $0.02–0.03). I check both runs, then the **post-run check** (state `paused`, no forwarding rules/proxies/URL maps, `avivops-ip` `RESERVED`). | proof | M12.4 |
-| **M12.6** | me | Remove the import blocks (plan still empty, run by you); `infra/README.md`; 04 N-2 (CRM enable, ADC, the 5a convenience-binding removal, rebuild order incl. the repository-level grants); 02 D19 gets a pointer to this plan for the verified shape (the decision itself unchanged); roadmap M12 ✅ as built; README status; PR-readiness (pytest, ruff, `fmt`, `validate`, the personal-data grep); push; one PR; the M13 hand-off prompt. | docs, PR | M12.5 |
+| **M12.6** | me | Remove the import blocks (plan still empty, run by you); `infra/README.md`; 04 N-2 (CRM enable, ADC, bootstrap planned locally only, the accepted state-bucket risk from 5a, rebuild order incl. the repository-level grants); roadmap M12 ✅ as built; README status; PR-readiness (pytest, ruff, `fmt`, `validate`, the personal-data grep); push; one PR; the M13 hand-off prompt. | docs, PR | M12.5 |
 
 After each subtask: `uv run pytest`, `uv run ruff check .`, one commit, a short report, then I wait for your "continue". **Order note:** the apply (M12.4) happens from this branch, before the merge, as M11's plan intended for bootstrap: the PR then contains exactly what was applied, and later bootstrap changes follow 04 N-2 (merge, then apply).
 
 ## Acceptance criteria
-- First plan = 11 import, 32 add, 0 change, 0 destroy; after the apply and the migration, `terraform plan` = no changes.
-- State in `gs://aviv-517610-tfstate/bootstrap/`; bucket versioned, uniform access, public access prevention enforced, soft delete 7 days, `prevent_destroy`; its IAM policy has **no `projectEditor`/`projectViewer` bindings** (5a), only `projectOwner`'s and the three planned members.
+- First plan = 11 import, 26 add, 0 change, 0 destroy; after the apply and the migration, `terraform plan` = no changes.
+- State in `gs://aviv-517610-tfstate/bootstrap/`; bucket versioned, uniform access, public access prevention enforced, `prevent_destroy`; its IAM policy has the two planned members (plus Google's default convenience bindings: accepted, 5a).
 - Pool `github`, provider `github-actions` and `github-deployer`'s three bindings identical to 05's inventory (re-read after the apply).
 - No user-managed keys on `github-deployer`, `github-terraform`, `github-planner`.
 - The manual deploy run (and its E2E) pass; the post-run check shows the workload paused, no forwarding rules, proxies or URL maps, and `avivops-ip` `RESERVED`.
 - No secret value, email address or channel detail in code, tfvars, plans or docs; all tests and `ruff` green.
 
 ## Cost
-Bucket: a few KB in `us-central1` (inside the free tier; versions and 7-day soft delete negligible). APIs, identities, IAM, the 5a binding removal: free. M12.5: ≈ $0.02–0.03 (decision 12). The static IP's ≈ $0.24/day runs anyway.
+Bucket: a few KB in `us-central1` (inside the free tier; versions and 7-day soft delete negligible). APIs, identities, IAM: free. M12.5: ≈ $0.02–0.03 (decision 12). The static IP's ≈ $0.24/day runs anyway.
 
 ## Risks
 - **An imported identity changes on apply** (e.g. the provider's mapping or condition differs by a character): the plan shows it as a change; we stop and fix the code. The offline test pins the text to 05's.
@@ -276,13 +271,12 @@ Bucket: a few KB in `us-central1` (inside the free tier; versions and 7-day soft
 - **Missing permissions on the new identities** show up in M14/M17, fail closed, and are a one-line bootstrap PR.
 - **The bucket name is taken:** the plan fails; we choose another before anything is created.
 - **Local state lost before the migration:** it lives only minutes; worst case, re-import (all IDs are known).
-- **5a removes the wrong binding** (e.g. `projectOwner`'s): you'd lose state access from the laptop, and `roles/owner` itself has no `storage.buckets.setIamPolicy` (S15) to put it back directly. Mitigated: the exact four commands above (none names `projectOwner`), the policy read before and after, both **before** the state migration (the state is still local then). Recovery if it happened anyway: as Owner you hold `resourcemanager.projects.setIamPolicy`, so a temporary project-level `roles/storage.admin` for yourself restores access (a manual, recorded step).
+- **Project Editors reach the state** (5a withdrawn): accepted; the state holds no secret values, and an apply converges to the reviewed code. Revisit with 5b.
 - **The E2E's `restore` leaves the LB up** (decision 12, gap i): the post-run check catches it within minutes instead of the next day.
 
 ## Out of scope
 `infra/production` (M13); any workflow change and `terraform` in CI (M14); changing the live provider, pool or deployer; the Compute Engine default SA's `roles/editor` (5b) and the `default-allow-*` firewall rules (05 observations); the certificate-renewal window (from 2026-12-29).
 
 ## Carried forward from M12 Step B
-- **5b, node-SA hardening (outside Phase 2):** replace the Compute Engine default SA's `roles/editor` with `roles/container.defaultNodeServiceAccount` (or a dedicated node SA), per Google's GKE hardening guidance (S18). Until then, any project Editor can reach `github-terraform`'s permissions (and state) through `actAs`. Changes the identity Autopilot's nodes run as: its own plan and test, not a side effect of another milestone.
+- **5b, node-SA hardening (outside Phase 2):** replace the Compute Engine default SA's `roles/editor` with `roles/container.defaultNodeServiceAccount` (or a dedicated node SA), per Google's GKE hardening guidance (S18). Until then, any project Editor can reach `github-terraform`'s permissions (and state) through `actAs`, and the state through the bucket's convenience bindings (5a, accepted). Changes the identity Autopilot's nodes run as: its own plan and test, not a side effect of another milestone.
 - **E2E `restore` gap (decision 12, gap i):** an alert or check for a forwarding rule that outlives the pod (Phase 1 M9 already suggested "a forwarding rule older than an hour"). Not built; the post-run check covers M12.5.
-- **`repositories.update` sufficiency** (decision 7): first exercised by M17's R5.
