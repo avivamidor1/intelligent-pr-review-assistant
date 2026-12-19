@@ -1,7 +1,7 @@
 # 01 — Assessment: Phase 1 as the starting point for Phase 2
 
 > AvivOps Phase 2 · Step A · written 2026-12-17
-> Read-only assessment. Based on the repository at `75b5b51` (Phase 1 complete) and the Phase 1 records. **The live GCP state was not queried** for this document; M11.3 confirms the inventory below with read-only `gcloud`/`kubectl` commands before any Terraform is written.
+> Read-only assessment. Based on the repository at `75b5b51` (Phase 1 complete) and the Phase 1 records. The live GCP state was not queried when this was written. **M11 (2026-12-18) verified §2 with read-only `gcloud`/`kubectl` commands**: every row exists as described; additions and corrections are marked *Verified 2026-12-18 (M11)* below. The full inventory and the differences list are in [05-m11-plan.md](05-m11-plan.md#differences-from-01-filled-in-by-m113).
 
 The architecture that closes the gap is in [02-architecture.md](02-architecture.md).
 
@@ -25,7 +25,7 @@ The architecture that closes the gap is in [02-architecture.md](02-architecture.
 
 ## 2. Inventory: what exists and who created it
 
-Every row was created by hand in Phase 1 (checklist items in brackets). "Phase 2 owner" is the proposal from [02-architecture.md](02-architecture.md).
+Every row was created by hand in Phase 1 (checklist items in brackets). "Phase 2 owner" is the proposal from [02-architecture.md](02-architecture.md). Exact settings and IDs for the import code: [05-m11-plan.md, Inventory](05-m11-plan.md#inventory-filled-in-by-m112).
 
 ### 2.1 Google Cloud (project `aviv-517610`, number `936912439652`, region `us-central1`)
 
@@ -33,29 +33,29 @@ Every row was created by hand in Phase 1 (checklist items in brackets). "Phase 2
 |---|---|---|---|
 | Project, billing link | before Phase 1 | **manual** (04) | — (referenced by ID) |
 | Budget ₪70/month with email alerts | M6.3 (C2) | **manual** (P6) | — |
-| APIs: `container`, `artifactregistry`, `secretmanager`, `compute`, `iam`, `iamcredentials`, `sts`, `dns`, `monitoring`, `logging` | M6.3 (C3) | Terraform (bootstrap: the ones CI auth needs; production: the rest) | `google_project_service` (`disable_on_destroy = false`) |
-| Artifact Registry repo `avivops` | M6.5 (C4) | Terraform production | `google_artifact_registry_repository` |
-| AR cleanup policy (keep 10, delete > 30 days) | M8.4 (`deploy/artifact-registry-cleanup.json`, applied once) | Terraform production (`cleanup_policies` blocks); the JSON file is removed | same resource |
-| Autopilot cluster `avivops`, regional, Regular channel, Secret Manager add-on | M6.6 (C5, C7) | Terraform production, **imported** | `google_container_cluster` (`enable_autopilot`, `secret_manager_config`, `deletion_protection`) |
-| Secrets `github-webhook-secret`, `github-app-private-key`, `anthropic-api-key` (the secret objects) | M6.7 (C6) | Terraform production, imported | `google_secret_manager_secret` |
+| APIs: `container`, `artifactregistry`, `secretmanager`, `compute`, `iam`, `iamcredentials`, `sts`, `dns`, `monitoring`, `logging` | M6.3 (C3) | Terraform (bootstrap: the ones CI auth needs; production: the rest) | `google_project_service` (`disable_on_destroy = false`). *Verified 2026-12-18 (M11):* all ten enabled. **`cloudresourcemanager` is not enabled** (decided in M12); 33 other APIs are on by default or through GKE and stay unmanaged |
+| Artifact Registry repo `avivops` | M6.5 (C4) | Terraform production | `google_artifact_registry_repository`. *Verified 2026-12-18 (M11):* `DOCKER`, standard, description `AvivOps service images`, no labels, Google-managed key, vulnerability scanning off |
+| AR cleanup policy (keep 10, delete > 30 days) | M8.4 (`deploy/artifact-registry-cleanup.json`, applied once) | Terraform production (`cleanup_policies` blocks); the JSON file is removed | same resource. *Verified 2026-12-18 (M11):* active (no dry run), identical to the JSON file |
+| Autopilot cluster `avivops`, regional, Regular channel, Secret Manager add-on | M6.6 (C5, C7) | Terraform production, **imported** | `google_container_cluster` (`enable_autopilot`, `secret_manager_config`, `deletion_protection`). *Verified 2026-12-18 (M11):* as described; also network/subnet `default`, public endpoint without authorized networks, no maintenance window, no labels, created 2026-12-14T13:27:41Z |
+| Secrets `github-webhook-secret`, `github-app-private-key`, `anthropic-api-key` (the secret objects) | M6.7 (C6) | Terraform production, imported | `google_secret_manager_secret`. *Verified 2026-12-18 (M11):* automatic replication; **each has the label `app: avivops`** (to be declared so Terraform manages it; `labels` is non-authoritative, so omitting it wouldn't show as a change); one enabled version each |
 | Secret **values** (versions) | M6.7 | **manual, by design** (D18) | — never in Terraform |
-| `roles/secretmanager.secretAccessor` per secret for the KSA principal `…/subject/ns/avivops/sa/avivops` | M6.7 (C7) | Terraform production | `google_secret_manager_secret_iam_member` |
-| Global static IP `avivops-ip` (`34.117.122.90`) | M7.1 (C8) | Terraform production, imported | `google_compute_global_address` |
-| Domain `avivops.com` (Cloud Domains registration) | before M7 (D1) | **manual** (a purchase) | — |
-| Cloud DNS zone `avivops-com` (created with the registration) | before M7 (D2) | **manual**, read by Terraform | `data "google_dns_managed_zone"` |
+| `roles/secretmanager.secretAccessor` per secret for the KSA principal `…/subject/ns/avivops/sa/avivops` | M6.7 (C7) | Terraform production | `google_secret_manager_secret_iam_member`. *Verified 2026-12-18 (M11):* the only binding on each secret |
+| Global static IP `avivops-ip` (`34.117.122.90`) | M7.1 (C8) | Terraform production, imported | `google_compute_global_address`. *Verified 2026-12-18 (M11):* `EXTERNAL`, `IPV4`, `PREMIUM`, `RESERVED` while paused |
+| Domain `avivops.com` (Cloud Domains registration) | before M7 (D1) | **manual** (a purchase) | —. *Verified 2026-12-18 (M11):* `ACTIVE`, automatic renewal, expires 2027-12-13 |
+| Cloud DNS zone `avivops-com` (created with the registration) | before M7 (D2) | **manual**, read by Terraform | `data "google_dns_managed_zone"`. *Verified 2026-12-18 (M11):* public, **DNSSEC on**; only NS, SOA and the `api` A record; no CAA |
 | A record `api.avivops.com → 34.117.122.90`, TTL 300 | M7.2 (D4) | Terraform production, imported | `google_dns_record_set` |
-| WIF pool `github`, provider `github-actions` | M8.4, widened M9.3 (C9) | Terraform bootstrap, imported | `google_iam_workload_identity_pool`, `…_pool_provider` |
-| SA `github-deployer` and its roles | M8.4 (C9) | Terraform bootstrap, imported | `google_service_account`, `…_iam_member` |
-| Email notification channel `AvivOps email` | M10.3 (C10) | **manual** (P6), referenced by ID | — |
-| Alert policies `avivops-error-logged`, `avivops-container-restarts`, `avivops-left-running` | M10.3 (C10) | Terraform production, imported, from the JSON files | `google_monitoring_alert_policy` |
-| Google-managed SSL certificate, LB, forwarding rules, NEGs, health checks | created **by GKE** from the Ingress (M7) | **GKE** (unchanged); neither Terraform nor Helm touches them directly | — |
+| WIF pool `github`, provider `github-actions` | M8.4, widened M9.3 (C9) | Terraform bootstrap, imported | `google_iam_workload_identity_pool`, `…_pool_provider`. *Verified 2026-12-18 (M11):* the condition checks `workflow_ref` with `startsWith` for `deploy.yml@` / `e2e.yml@`; mapping of `sub`, `repository_id`, `ref`, `environment`, `workflow_ref`; no allowed audiences; display names `GitHub Actions` (pool), `AvivOps GitHub deploy` (provider) |
+| SA `github-deployer` and its roles | M8.4 (C9) | Terraform bootstrap, imported | `google_service_account`, `…_iam_member`. *Verified 2026-12-18 (M11):* three bindings at three levels: `container.developer` (project), `artifactregistry.writer` (**on the repository**), and `iam.workloadIdentityUser` on the SA for the pool's `attribute.repository_id/1451926991` principal set; no user-managed keys |
+| Email notification channel `AvivOps email` | M10.3 (C10) | **manual** (P6), referenced by ID | —. *Verified 2026-12-18 (M11):* ID `17344398727356126793`, the only channel |
+| Alert policies `avivops-error-logged`, `avivops-container-restarts`, `avivops-left-running` | M10.3 (C10) | Terraform production, imported, from the JSON files | `google_monitoring_alert_policy`. *Verified 2026-12-18 (M11):* IDs `3685052804821006049`, `13864507005300211662`, `3685052804821004748`; identical to the JSON files (the API omits `thresholdValue: 0`) |
+| Google-managed SSL certificate, LB, forwarding rules, NEGs, health checks | created **by GKE** from the Ingress (M7) | **GKE** (unchanged); neither Terraform nor Helm touches them directly | —. *Verified 2026-12-18 (M11):* while paused only the certificate exists (`ACTIVE`, expires 2027-01-28); GKE's firewall rules `gke-avivops-92d32297-*` stay |
 
 ### 2.2 Kubernetes (namespace `avivops`), all applied with `kubectl apply`
 
 | Object | File | Phase 2 owner |
 |---|---|---|
 | Namespace `avivops` | `00-namespace.yaml` | Stays as it is (not in the chart; `helm --create-namespace` would only create it if missing) |
-| ServiceAccount, SecretProviderClass, Deployment, BackendConfig, Service, ManagedCertificate, FrontendConfig | `10`–`51` | Helm release `avivops`, **adopted** (D21) |
+| ServiceAccount, SecretProviderClass, Deployment, BackendConfig, Service, ManagedCertificate, FrontendConfig | `10`–`51` | Helm release `avivops`, **adopted** (D21). *Verified 2026-12-18 (M11):* all match the files except the Deployment's replicas (0) and image (`75b5b5172ab8`), both set by `deploy.sh`; every object has kubectl's last-applied annotation and no Helm metadata; no `Secret` objects in the namespace |
 | Ingress (exists only while live) | `60-ingress.yaml` | Helm, rendered only when `live: true` |
 
 ### 2.3 GitHub (stays manual; see 04)
@@ -66,7 +66,7 @@ GitHub App (`Iv23linHMZIiCHxJJEho`), its private key and webhook secret; reposit
 
 | Requirement | Today | Gap |
 |---|---|---|
-| GCP resources declared in GitHub (Terraform) | Created by hand; recorded in prose | No Terraform, no state, no drift detection; ~20 resources to import without recreating any |
+| GCP resources declared in GitHub (Terraform) | Created by hand; recorded in prose | No Terraform, no state, no drift detection; **28 imports** without recreating anything (verified in M11: 10 APIs + 18 resources and bindings) |
 | Workload declared with Helm | Plain YAML + an imperative script | No chart; `deploy.sh` decides the replicas and Ingress from the cluster's state, not from Git |
 | GitHub Actions triggers both | Actions triggers `deploy.sh` only | No Terraform plan/apply in CI; CI identities can't manage infrastructure (by design: `github-deployer` is narrow) |
 | Operations triggered by manifest changes | Pause/resume and secret IAM are CLI actions | Pause/resume must become a value in Git; IAM and the alert policies must become code |
@@ -80,4 +80,4 @@ GitHub App (`Iv23linHMZIiCHxJJEho`), its private key and webhook secret; reposit
 - **One environment** (production) plus the test repository.
 - **`main` ruleset:** no direct pushes, required checks, no bypass. A pipeline can't commit back to `main`.
 - **Certificate renewal window:** from 2026-12-29, before 2027-01-28, the load balancer must be up for a while. Phase 2 work should not disturb the `ManagedCertificate`.
-- **No local Terraform or Helm yet** (checked 2026-12-17: neither is installed; `gcloud` and `kubectl` are).
+- **Local tools** (verified 2026-12-18, M11.1): Terraform **1.17.3** and Helm **4.3.3**, installed with Homebrew and pinned (`brew pin`); `gcloud` 595.0.0 with `beta`, `kubectl` 1.36. On 2026-12-17 neither Terraform nor Helm was installed.
