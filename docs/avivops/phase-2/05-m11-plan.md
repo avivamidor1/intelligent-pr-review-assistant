@@ -238,7 +238,7 @@ All three: combiner `OR`, no user labels, one channel. Compared field by field, 
 |---|---|---|---|---|---|
 | 1 | APIs | the ten APIs Phase 1 enabled | all ten on; **`cloudresourcemanager` off**; 33 others on (defaults, GKE) | addition | M12: whether to enable it (Terraform's project-level IAM and `google_project_service` usually call it) |
 | 2 | Imports | "~20 resources to import" | **28**: 10 APIs + 6 bootstrap (pool, provider, SA, 3 SA bindings) + 12 production (AR, cluster, 3 secrets, 3 secret bindings, IP, A record, 3 policies) | correction | M12/M13 acceptance counts |
-| 3 | Secrets | name, replication not stated | automatic replication, **label `app: avivops`** on all three | addition | M13: the label must be in code, or the plan shows a change |
+| 3 | Secrets | name, replication not stated | automatic replication, **label `app: avivops`** on all three | addition | M13: put the label in code so Terraform manages it. Leaving it out would **not** show a change (`labels` is non-authoritative since provider 5; checked in M11.4): it would just stay unmanaged |
 | 4 | WIF provider | condition: repository ID, `main`, `deploy.yml`/`e2e.yml`, `production` | same, written with `workflow_ref.startsWith('…/deploy.yml@')` / `e2e.yml@`; five mapped attributes; no allowed audiences; display names on pool and provider | addition (exact text) | M12: the import block, verbatim |
 | 5 | `github-deployer` | "AR writer on `avivops`, `container.developer`" | those two (the writer **at repository level**) **plus `iam.workloadIdentityUser` on the SA** for the principal set `attribute.repository_id/1451926991`; display name `GitHub Actions deploy (AvivOps)`; no user keys | addition | M12: three bindings, not two; which root holds the repository-level one (M11.4) |
 | 6 | WIF trust | the condition restricts workflows | the SA binding trusts the **whole repository** (`repository_id`); the provider's condition is what narrows it to `main`/`production`/two workflows | **risk for M12** | M12/D19: a `principalSet` is **pool-wide**, not per provider. A new provider in pool `github` that maps `repository_id` (e.g. the planner's, which accepts any ref) would let a PR workflow impersonate `github-deployer`. M12 must either put new providers in a separate pool, or narrow `github-deployer`'s binding (e.g. to an attribute only its provider maps), and prove it |
@@ -256,5 +256,68 @@ All three: combiner `OR`, no user labels, one channel. Compared field by field, 
 
 **Not checked (by design):** the budget (P6; its API is off), the GitHub settings in 01 §2.3 (not GCP; unchanged since M9/M10).
 
+### M11.4: inputs for M12/M13 (me, 2026-12-18)
+- Import IDs for all 28, the exact values, and seven open questions for M12 Step B, below. The import formats and the attribute notes were checked against the provider's 8.12.0 docs (`website/docs/r/*` at tag `v8.12.0`) and Context7.
+- **Correction to M11.3, row 3:** `labels` on the secrets is non-authoritative (8.12.0 docs), so leaving `app: avivops` out of the code wouldn't show as a change; it would stay unmanaged. Row 3 and 01 corrected.
+- **The WIF decision is left open, as you asked:** three pools with one provider each is the recommendation (Q1), to be decided in M12 Step B after checking Google's documentation.
+- Not verified: whether `cloudresourcemanager` is actually needed (Q2: the first plan shows it), and the `older_than` format (M13).
+
 ## Inputs for M12/M13 (filled in by M11.4)
-*Empty until M11.4.*
+Checked against the `hashicorp/google` **8.12.0** docs (the provider's `website/docs` at tag `v8.12.0`, and Context7). M12/M13 Step B re-check anything they rely on. Values below come from the [Inventory](#inventory-filled-in-by-m112); "exact" means copy it character for character.
+
+### Import IDs (28)
+All 28 use the `id` form of an `import` block (Terraform ≥ 1.5). 1.17.3 also accepts `identity` blocks (Terraform ≥ 1.12), but the `id` strings are shorter to review. Project `aviv-517610`; the provider normalises the short forms to these.
+
+**Bootstrap root (M12): 6 resources + the APIs it takes**
+| # | Resource type | Import `id` |
+|---|---|---|
+| B1 | `google_iam_workload_identity_pool` | `projects/aviv-517610/locations/global/workloadIdentityPools/github` |
+| B2 | `google_iam_workload_identity_pool_provider` | `projects/aviv-517610/locations/global/workloadIdentityPools/github/providers/github-actions` |
+| B3 | `google_service_account` | `projects/aviv-517610/serviceAccounts/github-deployer@aviv-517610.iam.gserviceaccount.com` |
+| B4 | `google_service_account_iam_member` (workload identity user) | `projects/aviv-517610/serviceAccounts/github-deployer@aviv-517610.iam.gserviceaccount.com roles/iam.workloadIdentityUser principalSet://iam.googleapis.com/projects/936912439652/locations/global/workloadIdentityPools/github/attribute.repository_id/1451926991` |
+| B5 | `google_project_iam_member` | `aviv-517610 roles/container.developer serviceAccount:github-deployer@aviv-517610.iam.gserviceaccount.com` |
+| B6 | `google_artifact_registry_repository_iam_member` (**root open**, Q3 below) | `projects/aviv-517610/locations/us-central1/repositories/avivops roles/artifactregistry.writer serviceAccount:github-deployer@aviv-517610.iam.gserviceaccount.com` |
+
+**APIs: 10 `google_project_service`, split between the roots in M12 Step B (Q4)**
+`aviv-517610/<service>` for each of `artifactregistry`, `compute`, `container`, `dns`, `iam`, `iamcredentials`, `logging`, `monitoring`, `secretmanager`, `sts` (`.googleapis.com`). `disable_on_destroy`: unset or `false` leaves the API enabled when the resource is removed (8.12.0 docs); set `false` explicitly anyway, as 01 planned.
+
+**Production root (M13): 12 resources**
+| # | Resource type | Import `id` |
+|---|---|---|
+| P1 | `google_artifact_registry_repository` | `projects/aviv-517610/locations/us-central1/repositories/avivops` |
+| P2 | `google_container_cluster` | `projects/aviv-517610/locations/us-central1/clusters/avivops` |
+| P3–P5 | `google_secret_manager_secret` ×3 | `projects/aviv-517610/secrets/github-webhook-secret`, `…/github-app-private-key`, `…/anthropic-api-key` |
+| P6–P8 | `google_secret_manager_secret_iam_member` ×3 | `projects/aviv-517610/secrets/<name> roles/secretmanager.secretAccessor principal://iam.googleapis.com/projects/936912439652/locations/global/workloadIdentityPools/aviv-517610.svc.id.goog/subject/ns/avivops/sa/avivops` |
+| P9 | `google_compute_global_address` | `projects/aviv-517610/global/addresses/avivops-ip` |
+| P10 | `google_dns_record_set` | `projects/aviv-517610/managedZones/avivops-com/rrsets/api.avivops.com./A` |
+| P11–P13 | `google_monitoring_alert_policy` ×3 | `projects/aviv-517610/alertPolicies/3685052804821006049` (error-logged), `…/13864507005300211662` (container-restarts), `…/3685052804821004748` (left-running) |
+
+Read, not imported: `data "google_dns_managed_zone"` `avivops-com`; the channel ID `projects/aviv-517610/notificationChannels/17344398727356126793` as a `terraform.tfvars` value.
+
+### Values the blocks must carry
+| Resource | Exact values | Provider notes (8.12.0) |
+|---|---|---|
+| B1 pool `github` | display name `GitHub Actions`; no description; not disabled | |
+| B2 provider `github-actions` | display name `AvivOps GitHub deploy`; issuer `https://token.actions.githubusercontent.com`; no `allowed_audiences`; the 5-attribute mapping and the condition **exact**, from [WIF](#workload-identity-federation) | the condition is one string; keep GitHub's single quotes |
+| B3 `github-deployer` | account ID `github-deployer`; display name `GitHub Actions deploy (AvivOps)`; no description | no keys resource |
+| P1 AR `avivops` | `us-central1`, `DOCKER`, standard mode, description `AvivOps service images`; `cleanup_policies` `delete-older-than-30d` (`DELETE`, `tag_state = "ANY"`, `older_than = "2592000s"`) and `keep-10-most-recent` (`KEEP`, `most_recent_versions { keep_count = 10 }`); dry run off | `cleanup_policy_dry_run` exists: set it `false`. The API may print `older_than` as `2592000s`; whether `"30d"` plans clean is checked in M13 |
+| P2 cluster | `enable_autopilot = true`, `us-central1`, `REGULAR`, `secret_manager_config { enabled = true }`, network/subnetwork `default`, WI pool `aviv-517610.svc.id.goog` (Autopilot's default) | **`deletion_protection` is a Terraform-only field** (the 8.12.0 docs: destroy succeeds only if it's `false` in state); set it `true` explicitly. Draft with `-generate-config-out` and trim (roadmap M13.3) |
+| P3–P5 secrets | `replication { auto {} }`; `labels = { app = "avivops" }` | `labels` and `annotations` are **non-authoritative**: only what's in the config is managed (`effective_labels` shows all) |
+| P9 IP | `avivops-ip`, `EXTERNAL`, `IPV4`, description empty | the tier of a global address is always `PREMIUM`; the IP itself can't be set, only read |
+| P10 A record | `api.avivops.com.` (trailing dot), `A`, TTL 300, `["34.117.122.90"]`, zone `avivops-com` | rrdatas from the IP resource's `address` |
+| P11–P13 policies | from `deploy/monitoring/*.json`; combiner `OR`; the channel by ID | the live `container-restarts` has no `thresholdValue` (0 is omitted): the mapping must send 0 or leave it out consistently; condition IDs are server-set (`13864507005300209005`, `3685052804821005973`, `3685052804821007274`) |
+
+### Open questions for M12 Step B
+1. **WIF trust between identities.** *Recommendation: three pools, one provider each.* `github` keeps `github-actions` and `github-deployer`'s binding unchanged (imported, B1–B4); a new pool for `github-terraform` (condition: repository ID, `refs/heads/main`, environment `production`, the reusable `infra.yml`); a new pool for `github-planner` (repository ID, any ref, read-only roles). An offline policy test enforces "one provider per pool, and every `workloadIdentityUser` binding names one pool". *Alternative:* narrow `github-deployer`'s binding to an attribute only its provider maps (changes the live provider and binding in M12; the subject claim can't separate the deployer from `github-terraform`, both being `main` + `production`). **The decision stays open** until M12 Step B has checked, in Google's docs: that a `principalSet` is scoped to the pool, not the provider; the pool and provider limits per project; the 30-day soft delete of pools and providers (name reuse); how to put `job_workflow_ref` in the mapping and the condition for a reusable workflow.
+2. **`cloudresourcemanager.googleapis.com`** is off. The provider may need it for project-level IAM reads and `google_project_service`; M12 checks with the first plan and, if needed, enables it (one bootstrap resource, or one `gcloud services enable` by you before the first apply, recorded in 04).
+3. **Which root holds B6** (`github-deployer`'s writer binding on the repository): bootstrap owns the identity, production owns the repository. Options: bootstrap, referencing the repository by name (identities and their grants in one place, D15); or production (resource-level IAM stays with the resource; but then CI's apply identity can grant on the repository). Recommendation for Step B: bootstrap, consistent with D15.
+4. **APIs per root:** which of the ten belong to bootstrap (`iam`, `iamcredentials`, `sts`, and `storage` for the bucket, already on) and which to production; and whether `serviceusage`/`cloudresourcemanager` are managed at all.
+5. **The state bucket:** name (globally unique; e.g. `aviv-517610-tfstate`), location (`us-central1`), and the settings from D16.
+6. **Provider pin:** `version = "8.12.0"` exact (matching decision 1 for Terraform) or `~> 8.12`; the lock file is committed either way.
+7. **New identities' roles** (D19): confirm that the planner's `roles/viewer` + `roles/iam.securityReviewer` can't read secret **values** (they shouldn't: that's `secretmanager.secretAccessor`), and list `github-terraform`'s roles per managed service.
+
+### Inputs for M13 Step B (for later)
+- The cluster import is the riskiest: start from `-generate-config-out`, then remove every computed or default field until the plan says *1 to import, 0 to change*.
+- The alert-policy mapping and `thresholdValue` (above); P5's fallback to HCL if the `jsondecode` mapping is awkward.
+- `older_than` format for the cleanup policy; the secrets' label.
+- `terraform.tfvars`: project, region, names, channel ID; nothing personal.
