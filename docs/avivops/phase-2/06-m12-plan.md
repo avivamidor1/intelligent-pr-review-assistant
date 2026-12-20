@@ -309,3 +309,15 @@ Read-only pre-checks first (by me): `cloudresourcemanager` disabled; `gs://aviv-
 - Project roles: `github-deployer` `container.developer` (unchanged); `github-planner` the 7 read-only roles; `github-terraform` the 5 predefined roles + `avivopsSecretObjectAdmin`. AR repository `avivops`: `github-deployer` `writer` (unchanged), `github-terraform` `admin`. Custom role: `GA`, the 7 `secretmanager.secrets.*` permissions only.
 - Cost: nothing billable (a ~50 KB object).
 - **Test change with `backend.tf`:** the version test assumed a single `terraform {}` block and failed once `backend.tf` added a second (a test bug); it now selects the block with `required_version`, and a new test checks the `gcs` backend, bucket and prefix (02 §7). 17 tests in `test_infra_policy.py`; 860 passed, `ruff check .` clean.
+
+### M12.5: Phase 1 still works with the imported identity (you + me, 2026-12-20)
+- **Pre-check (me, read-only):** workload `paused` (replicas 0, no Ingress, image `75b5b5172ab8`); no forwarding rules, target proxies or URL maps; `avivops-ip` `RESERVED`; no run in progress; `main` at `8aa2ba4769c3`.
+- **You** dispatched *deploy* on `main`. Both runs read by me with `gh run view` (job results and the scripts' own log lines):
+
+  | Run | Jobs | Evidence |
+  |---|---|---|
+  | [deploy 50600528570](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/50600528570) (`workflow_dispatch`, 08:13–08:17 UTC) | `ci / image`, `ci / lint-test`, `deploy`: success | WIF login as `github-deployer` through `github/github-actions` (credentials file created); smoke test passed for `:8aa2ba4769c3`; `state before: paused`; Ingress not applied; rollout Ready; *state after: paused*; replicas restored to 0 |
+  | [e2e 50600938553](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/50600938553) (`workflow_run`, 08:17–08:27 UTC) | `state`, `e2e`, `restore`: success | three more WIF logins; `state`: paused; resume: pod Ready after 17 s, stable HTTPS (3 rounds) after 419 s; sandbox PR #10 reviewed (16.1 s), the same comment updated after a push (11.0 s), PR closed and branch deleted, *e2e: passed*; `restore`: from live, Ingress deleted, replicas 0, read back `paused` |
+- **Post-run check (me, read-only, 08:28 UTC):** `workload.sh status` = `paused` (image now `8aa2ba4769c3`); no pods; forwarding rules, target HTTPS proxies, URL maps and backend services all **0**; `avivops-ip` `RESERVED` (`34.117.122.90`, unchanged); the managed certificate `ACTIVE`, expiry 2027-01-28 (unchanged). A read-only `terraform plan -lock=false` on bootstrap afterwards: **no differences** (the runs didn't touch anything Terraform owns).
+- **So:** the four WIF logins of Phase 1's workflows work through the imported pool, provider and `github-deployer` exactly as before; nothing in the deploy or E2E path changed.
+- **Cost:** ~10 min of LB + pod (resume 08:18 → restore 08:27) ≈ $0.006 and two simple-path reviews ≈ $0.015 (Anthropic): ≈ $0.02, as estimated (decision 12). Actuals: the Anthropic Console, GCP billing a day later.
