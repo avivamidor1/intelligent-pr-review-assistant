@@ -80,7 +80,7 @@ kubectl -n avivops get deploy avivops -o jsonpath='{.spec.template.spec.containe
 gcloud artifacts docker images list us-central1-docker.pkg.dev/aviv-517610/avivops/avivops --include-tags --sort-by=~UPDATE_TIME --limit=10
 ```
 
-Artifact Registry keeps the 10 newest images and deletes older ones after 30 days ([`../artifact-registry-cleanup.json`](../artifact-registry-cleanup.json), applied once with `gcloud artifacts repositories set-cleanup-policies avivops --location=us-central1 --policy=deploy/artifact-registry-cleanup.json --no-dry-run`). **Rollback** = `deploy/deploy.sh` with an earlier tag from that list (or `kubectl -n avivops rollout undo deploy/avivops` while live); see the [runbook](../../docs/avivops/phase-1/runbook.md#rollback) (rehearsed on the paused path in M10.4).
+Artifact Registry keeps the 10 newest images and deletes older ones after 30 days (cleanup policies in [`infra/production/registry.tf`](../../infra/production/registry.tf), Terraform since M13; first applied by hand in Phase 1 M8.4). **Rollback** = `deploy/deploy.sh` with an earlier tag from that list (or `kubectl -n avivops rollout undo deploy/avivops` while live); see the [runbook](../../docs/avivops/phase-1/runbook.md#rollback) (rehearsed on the paused path in M10.4).
 
 Building locally is only for experiments (`docker build --platform linux/amd64 -t avivops:dev .`, then `deploy/smoke-test.sh avivops:dev`). Images reach Artifact Registry only through `deploy.yml`.
 
