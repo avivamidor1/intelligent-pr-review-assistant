@@ -11,6 +11,7 @@
 | [04-manual-prerequisites.md](04-manual-prerequisites.md) | **Everything that stays manual**, why, and what you do by hand during Phase 2 (bootstrap apply, imports, adoption) |
 | [05-m11-plan.md](05-m11-plan.md) | M11: tool versions, the verified live inventory, the differences from 01, the import IDs and the open questions for M12/M13 |
 | [06-m12-plan.md](06-m12-plan.md) | M12: the Terraform bootstrap decisions (WIF pools, state bucket, CI identities and roles), checked against the current docs; what was applied and verified |
+| [07-m13-plan.md](07-m13-plan.md) | M13: the Terraform production stack (19 imports, no resource changes): layout, the cluster draft-and-trim, guards, secrets, alert policies from JSON; what was imported and verified |
 
 ---
 
