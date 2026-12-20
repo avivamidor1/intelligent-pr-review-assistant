@@ -22,3 +22,33 @@ import {
   to = google_dns_record_set.api
   id = "projects/aviv-517610/managedZones/avivops-com/rrsets/api.avivops.com./A"
 }
+
+import {
+  for_each = local.secrets
+  to       = google_secret_manager_secret.avivops[each.key]
+  id       = "projects/aviv-517610/secrets/${each.key}"
+}
+
+import {
+  for_each = local.secrets
+  to       = google_secret_manager_secret_iam_member.workload[each.key]
+  id       = "projects/aviv-517610/secrets/${each.key} roles/secretmanager.secretAccessor ${local.workload_principal}"
+}
+
+# By ID (05 P11-P13), keyed like monitoring.tf: the file name without "alert-" and ".json".
+import {
+  for_each = {
+    "error-logged"       = "3685052804821006049"
+    "container-restarts" = "13864507005300211662"
+    "left-running"       = "3685052804821004748"
+  }
+  to = google_monitoring_alert_policy.avivops[each.key]
+  id = "projects/aviv-517610/alertPolicies/${each.value}"
+}
+
+# The cluster (M13.3): no resource block yet on purpose. You draft it with
+# `terraform plan -generate-config-out=generated_cluster.tf`; it is then trimmed into cluster.tf.
+import {
+  to = google_container_cluster.avivops
+  id = "projects/aviv-517610/locations/us-central1/clusters/avivops"
+}
