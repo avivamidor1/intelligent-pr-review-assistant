@@ -1,8 +1,8 @@
 # Workload Identity Federation for GitHub Actions (06-m12-plan.md decision 1): one provider per
 # pool, because a principalSet is pool-wide. Three pools:
-# - "github" / "github-actions" (existing): deploy.yml and e2e.yml as github-deployer. Imported
-#   (imports.tf) and must match the live resources exactly (05-m11-plan.md "Workload Identity
-#   Federation"): the mapping and the condition are copied character for character.
+# - "github" / "github-actions" (existing): deploy.yml and e2e.yml as github-deployer. Imported in
+#   M12.4 with no change (05-m11-plan.md "Workload Identity Federation"): the mapping and the
+#   condition are the live ones, character for character; a test pins them.
 # - "github-terraform" (new): infra.yml applying, as github-terraform.
 # - "github-planner" (new): infra.yml planning, as github-planner.
 

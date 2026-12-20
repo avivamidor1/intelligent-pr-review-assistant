@@ -1,7 +1,8 @@
 # APIs that CI authentication and the bootstrap itself depend on (06-m12-plan.md decision 4).
-# All five are already enabled: they are imported (imports.tf). cloudresourcemanager is enabled
-# by you with gcloud before the first plan (decision 2), because the plan's refresh of project
-# IAM needs it. The other seven APIs belong to infra/production (M13).
+# All five were already enabled and were imported in M12.4. cloudresourcemanager was enabled by
+# you with gcloud before the first plan (decision 2), because refreshing project IAM needs it;
+# in a rebuild, enable it the same way before the first plan. The other seven APIs belong to
+# infra/production (M13).
 #
 # disable_on_destroy = false: removing a block from code never disables an API.
 resource "google_project_service" "bootstrap" {
