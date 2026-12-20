@@ -17,3 +17,12 @@ wheels/
 
 # macOS
 .DS_Store
+
+# Terraform (infra/): local state, plans and the provider cache never get committed;
+# .terraform.lock.hcl does.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+crash.*.log

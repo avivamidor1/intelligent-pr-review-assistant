@@ -22,7 +22,7 @@ flowchart LR
 | # | Milestone | Status | Changes the live system? |
 |---|---|---|---|
 | M11 | Baseline & inventory | ✅ 2026-12-18 | No (read-only commands) |
-| M12 | Terraform bootstrap | ⬜ | Yes: new bucket, 2 service accounts, WIF providers; existing pool/provider/deployer imported unchanged |
+| M12 | Terraform bootstrap | ✅ 2026-12-20 | Yes: new bucket, 2 service accounts, WIF providers; existing pool/provider/deployer imported unchanged |
 | M13 | Terraform production stack (imports) | ⬜ | Only Terraform state (imports); no resource changes |
 | M14 | Terraform in CI | ⬜ | Workflows; the first CI apply is a no-op |
 | M15 | Helm chart (offline) | ⬜ | No |
@@ -55,11 +55,12 @@ M15 can be developed in parallel with M12–M14 (it's offline), but it merges be
   - **M12.2** New identities (D19): `github-planner` and `github-terraform`, their roles, and the WIF wiring (a provider or attribute mapping that exposes `job_workflow_ref`; the final shape decided in Step B from the auth docs).
   - **M12.3** Offline checks: `fmt`, `validate`, first `tests/avivops/test_infra_policy.py` (no authoritative IAM, guards on the bucket, backend set).
   - **M12.4** *(you)* `terraform init` with local state → `plan` (expect: imports + only the new objects) → `apply` → `terraform init -migrate-state` into the bucket.
-  - **M12.5** Prove Phase 1 still works: *Actions → deploy → Run workflow* (paused path, free) succeeds with the imported `github-deployer`.
+  - **M12.5** Prove Phase 1 still works: *Actions → deploy → Run workflow* (paused path; its automatic E2E makes it ≈ $0.02–0.03) succeeds with the imported `github-deployer`.
   - **M12.6** Docs, PR.
 - **Dependencies:** M11.
 - **Acceptance:** the plan after apply is empty; state is in the bucket; the bucket is private, versioned; no user-managed keys on any SA; a manual deploy run passes.
 - **Testing:** offline checks in CI (added to `ci.yml` here or in M14, decided in Step B); the manual deploy run.
+- **As built (2026-12-19/20, [06-m12-plan.md](06-m12-plan.md)):** Step B decided the seven M11 questions (+ six more), then trimmed for a solo project (M12.0b; D20 amended: CI plans production only). M12.1–M12.2 `infra/bootstrap/`: three WIF pools with one provider each (`github` imported unchanged; `github-terraform`, `github-planner` new), `github-terraform` (predefined admin roles, AR admin on the repository only, one custom role for secret objects without values) and `github-planner` (7 read-only roles), the state bucket `aviv-517610-tfstate`, 5 APIs; Terraform 1.17.3 / google 8.12.0 exact, lock file for two platforms. M12.3 `test_infra_policy.py` (17 tests with M12.4's backend test; 13 mutations caught). M12.4 (you): `cloudresourcemanager` enabled, ADC, plan **11 import / 26 add / 0 change / 0 destroy** (imports with zero differences), apply, state migrated to `gs://aviv-517610-tfstate/bootstrap/`, plan empty; no user-managed keys. M12.5: deploy + automatic E2E passed through the imported identity, workload paused afterwards, ≈ $0.02. M12.6: import blocks removed (plan still empty), `infra/README.md`, 04 N-2 and rebuild order. Offline checks in CI: the pytest policy tests now; `terraform fmt`/`validate` in CI in M14. 860 passed, `ruff check .` clean.
 
 ## M13 — Terraform production stack (imports)
 
