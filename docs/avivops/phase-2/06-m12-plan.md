@@ -280,3 +280,32 @@ Bucket: a few KB in `us-central1` (inside the free tier; versions and 7-day soft
 ## Carried forward from M12 Step B
 - **5b, node-SA hardening (outside Phase 2):** replace the Compute Engine default SA's `roles/editor` with `roles/container.defaultNodeServiceAccount` (or a dedicated node SA), per Google's GKE hardening guidance (S18). Until then, any project Editor can reach `github-terraform`'s permissions (and state) through `actAs`, and the state through the bucket's convenience bindings (5a, accepted). Changes the identity Autopilot's nodes run as: its own plan and test, not a side effect of another milestone.
 - **E2E `restore` gap (decision 12, gap i):** an alert or check for a forwarding rule that outlives the pod (Phase 1 M9 already suggested "a forwarding rule older than an hour"). Not built; the post-run check covers M12.5.
+
+---
+
+## Implementation notes
+
+### M12.1–M12.3: code and offline checks (me, 2026-12-19)
+- M12.1 `8345998`: `infra/bootstrap/` for the existing identities, the bucket and the 5 APIs; 11 import blocks; lock file for `darwin_arm64` + `linux_amd64`. M12.2 `89aba4f`: the two new identities, pools, providers, the custom role and their members (static count 37 instances: 11 imports, 26 adds). M12.3 `71f367b`: `tests/avivops/test_infra_policy.py`, 16 tests; 13 mutations of the Terraform each fail a test. 859 passed, `ruff check .` clean.
+
+### M12.4: the live bootstrap (you, guided; 2026-12-19/20)
+Read-only pre-checks first (by me): `cloudresourcemanager` disabled; `gs://aviv-517610-tfstate` → 404 (name free); the live `github-actions` condition still identical to `wif.tf`; no ADC yet.
+
+| Step | Who | Result |
+|---|---|---|
+| 1 | you | `gcloud services enable cloudresourcemanager.googleapis.com` → finished successfully; checked by me: `ENABLED` |
+| 2 | you | `gcloud auth application-default login` → *Quota project "aviv-517610" was added to ADC*; checked by me (type and quota project only, not the token): `authorized_user`, `aviv-517610`, file mode `600` |
+| 3 | you | `terraform init`; `terraform plan -out=bootstrap.tfplan` → **11 to import, 26 to add, 0 to change, 0 to destroy**. Read by me with `terraform show -json`: the 11 imports `no-op` with **zero attribute differences**; the 26 creates as in the code; no update, replace, delete, drift or deferred change |
+| 4 | you | `terraform apply bootstrap.tfplan` → *Apply complete! Resources: 11 imported, 26 added, 0 changed, 0 destroyed.* Local state: 37 resources |
+| 5 | me + you | `backend.tf` added (`gcs`, prefix `bootstrap`); `terraform init -migrate-state` → *Successfully configured the backend "gcs"!* Checked by me: `gs://aviv-517610-tfstate/bootstrap/default.tfstate` (52,706 bytes), 37 resources, same lineage as the local backup (serial 28 vs 27: the migration's own write). Terraform emptied the local `terraform.tfstate` itself; you then removed it, `terraform.tfstate.backup` and `bootstrap.tfplan` |
+| 6 | you | `terraform plan` (state lock taken from GCS, 37 refreshed) → **No changes. Your infrastructure matches the configuration.** |
+
+**Read-only verification afterwards (me, 2026-12-20):**
+- Bucket: `US-CENTRAL1`, public access prevention `enforced`, uniform access on, versioning on, soft delete 604800 s (server default), no lifecycle rule. IAM: `github-terraform` `objectAdmin`, `github-planner` `objectViewer`, plus Google's convenience bindings (`projectOwner`/`projectEditor` → `legacyBucketOwner` + `legacyObjectOwner`; `projectViewer` → `legacyBucketReader` + `legacyObjectReader`), exactly as S16 documents: the accepted risk of 5a.
+- **No user-managed keys** on `github-deployer`, `github-terraform`, `github-planner` (0 each).
+- Pools `github`, `github-terraform`, `github-planner`, each `ACTIVE` with exactly one `ACTIVE` provider.
+- `github-actions` after the import: condition **identical** to 05's text, the same 5 mapped attributes, no allowed audiences, display name unchanged.
+- `workloadIdentityUser` on each SA: one member each, naming its own pool only.
+- Project roles: `github-deployer` `container.developer` (unchanged); `github-planner` the 7 read-only roles; `github-terraform` the 5 predefined roles + `avivopsSecretObjectAdmin`. AR repository `avivops`: `github-deployer` `writer` (unchanged), `github-terraform` `admin`. Custom role: `GA`, the 7 `secretmanager.secrets.*` permissions only.
+- Cost: nothing billable (a ~50 KB object).
+- **Test change with `backend.tf`:** the version test assumed a single `terraform {}` block and failed once `backend.tf` added a second (a test bug); it now selects the block with `required_version`, and a new test checks the `gcs` backend, bucket and prefix (02 §7). 17 tests in `test_infra_policy.py`; 860 passed, `ruff check .` clean.

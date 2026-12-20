@@ -133,12 +133,21 @@ def _has_prevent_destroy(block: Block) -> bool:
 
 
 def test_terraform_and_provider_versions_are_pinned_exactly() -> None:
-    terraform = [b for b in _all_blocks() if b.kind == "terraform"]
+    terraform = [b for b in _all_blocks() if b.kind == "terraform" and "required_version" in b.body]
     assert len(terraform) == 1
     body = terraform[0].body
     assert _attr(body, "required_version") == TERRAFORM_VERSION
     assert re.search(r'source\s*=\s*"hashicorp/google"', body)
     assert re.search(rf'version\s*=\s*"{re.escape(GOOGLE_PROVIDER_VERSION)}"', body)
+
+
+def test_state_is_in_the_gcs_bucket_under_the_bootstrap_prefix() -> None:
+    backends = [b for b in _all_blocks() if b.kind == "terraform" and "backend" in b.body]
+    assert len(backends) == 1
+    m = re.search(r'backend\s+"(\w+)"\s*\{(.*?)\}', backends[0].body, re.S)
+    assert m and m.group(1) == "gcs"
+    assert _attr(m.group(2), "bucket") == "aviv-517610-tfstate"
+    assert _attr(m.group(2), "prefix") == "bootstrap"
 
 
 def test_lock_file_is_committed_for_both_platforms() -> None:
