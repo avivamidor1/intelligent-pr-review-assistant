@@ -2,12 +2,12 @@
 
 > Written 2026-12-20 · **Status: approved 2026-12-20, decisions 1–9 as written** (incl. decision 2: my read-only `terraform plan -lock=false` runs in `infra/production/`). Nothing below is built yet; nothing in GCP has changed.
 > Branch: `avivops/m13-terraform-production` (from `main` at `85cd39d`).
-> **M13 changes only Terraform state.** Every resource below already exists and is imported; the acceptance bar is *19 to import, 0 to add, 0 to change, 0 to destroy*. The plan and the apply are yours, locally, with your existing ADC (04 N-3). Kept proportionate for a solo project, as trimmed in M12.0b.
+> **M13 changes only Terraform state.** Every resource below already exists and is imported; the acceptance bar is *20 to import, 0 to add, 0 to change, 0 to destroy* (*corrected in M13.3*: 05's production list P1–P13 is **13** resources, not the 12 that 05, 06 and this plan first said; 7 APIs + 13 = 20). The plan and the apply are yours, locally, with your existing ADC (04 N-3). Kept proportionate for a solo project, as trimmed in M12.0b.
 
 ## Goal
-`infra/production/` describes, and Terraform's state then owns, the 7 production APIs and the 12 resources of [05](05-m11-plan.md#import-ids-28) (P1–P13): the Artifact Registry repository with its cleanup policies, the Autopilot cluster, the three secret objects and their `secretAccessor` members, the static IP, the `api` A record, and the three alert policies. Nothing is created, changed or destroyed in GCP.
+`infra/production/` describes, and Terraform's state then owns, the 7 production APIs and the 13 resources of [05](05-m11-plan.md#import-ids-28) (P1–P13): the Artifact Registry repository with its cleanup policies, the Autopilot cluster, the three secret objects and their `secretAccessor` members, the static IP, the `api` A record, and the three alert policies. Nothing is created, changed or destroyed in GCP.
 
-Acceptance (roadmap M13): the first plan = 19 import / 0 add / 0 change / 0 destroy; after the apply, `terraform plan` = no changes; the cluster's `createTime`, the IP address, the certificate and the alert-policy IDs unchanged.
+Acceptance (roadmap M13): the first plan = 20 import / 0 add / 0 change / 0 destroy; after the apply, `terraform plan` = no changes; the cluster's `createTime`, the IP address, the certificate and the alert-policy IDs unchanged.
 
 ## Starting point (checked 2026-12-20, read-only and free)
 - `main` = `origin/main` = `85cd39d`; working tree clean; branch created. Terraform 1.17.3 locally. Your ADC file exists (mode `600`; only its existence was checked); `gcloud` project `aviv-517610`.
@@ -50,7 +50,7 @@ New since M11/M12 in 8.12.0, noted: many resources (AR, IP, DNS record, secrets,
 | `secrets.tf` | 3 secret objects + 3 `secretAccessor` members (decision 5) |
 | `network.tf` | the global IP, `data "google_dns_managed_zone"` `avivops-com`, the A record |
 | `monitoring.tf` | the 3 alert policies from the JSON files (decision 6) |
-| `imports.tf` | the 19 `import` blocks; **removed after the apply** (as M12 decision 10: kept, they'd break a rebuild plan) |
+| `imports.tf` | the 20 `import` blocks; **removed after the apply** (as M12 decision 10: kept, they'd break a rebuild plan) |
 | `.terraform.lock.hcl` | hashes for `darwin_arm64` + `linux_amd64` |
 
 Names that are fixed facts (`avivops`, `avivops-ip`, `avivops-com`, the secret names) are literals in the code, not variables: one place to read them, and M15/M16's cross-layer test (D21) can match them as text. No outputs (nothing consumes them yet; M14 doesn't need any). *Alternative:* one `main.tf` (fewer files; 02 §3 already chose one file per area).
@@ -88,7 +88,7 @@ Names that are fixed facts (`avivops`, `avivops-ip`, `avivops-com`, the secret n
 - **Not used:** the new `deletion_policy = "PREVENT"` and the secrets' `deletion_protection = true`. They would protect even when a block is *removed* from the code (where `prevent_destroy` disappears with the block), but they're Terraform-only fields that the importer may leave at their defaults, so the first plan could show them as in-place "changes" (state only, no API call) and spoil the *0 to change* bar. M14's no-delete check covers removed blocks. *Alternative:* add them after the import, in a later PR (one in-place, state-only change per resource).
 
 ### Decision 5 — Secrets (D18)
-- **Objects only:** `replication { auto {} }`, `labels = { app = "avivops" }` (now managed; non-authoritative, so other labels would be left alone). **No `google_secret_manager_secret_version`, no data source that reads a version**: no value ever enters state.
+- **Objects only:** `replication { auto {} }`. *(As built, M13.3, your choice A:* **no `labels` argument**: declaring `app = "avivops"` planned an in-place update on each secret, see the M13.3 notes; the label stays on the secrets, unmanaged.) **No `google_secret_manager_secret_version`, no data source that reads a version**: no value ever enters state.
 - IAM: three `google_secret_manager_secret_iam_member`, `roles/secretmanager.secretAccessor`, member `principal://iam.googleapis.com/projects/${var.project_number}/locations/global/workloadIdentityPools/${var.project_id}.svc.id.goog/subject/ns/avivops/sa/avivops`. Non-authoritative, as everywhere.
 - One resource with `for_each` over the three names (and one IAM member resource the same way). *Alternative:* three explicit blocks each (clearer diffs, 3× the text).
 
@@ -124,8 +124,8 @@ Not tested offline (the plan proves it): the cluster's trimmed arguments, the cl
 ---
 
 ## Expected first plan (M13.5)
-**19 to import, 0 to add, 0 to change, 0 to destroy.**
-- Import (19): 7 APIs; AR `avivops`; the cluster; 3 secrets; 3 `secretAccessor` members; `avivops-ip`; the `api` A record; 3 alert policies.
+**20 to import, 0 to add, 0 to change, 0 to destroy.**
+- Import (20): 7 APIs; AR `avivops`; the cluster; 3 secrets; 3 `secretAccessor` members; `avivops-ip`; the `api` A record; 3 alert policies.
 - Read: the DNS zone (data source; not counted).
 - **Any change on an imported resource stops us**: we fix the code, never the live resource, and re-plan. An in-place change is only acceptable if it's listed and approved by you first; none is expected.
 - Read with `terraform show -json production.tfplan`: every resource change must be `no-op` with `importing` set, and no `update`, `create`, `delete`, replace or deferred action (as in M12.4).
@@ -137,15 +137,15 @@ Not tested offline (the plan proves it): the cluster's trimmed arguments, the cl
 | **M13.0** | me | Commit this plan (with your decisions recorded). | this file | your approval |
 | **M13.1** | me | `infra/production/` skeleton: `versions.tf`, `backend.tf`, `providers.tf`, `variables.tf`, `terraform.tfvars`; `apis.tf`, `registry.tf` (JSON deleted, k8s README pointer), `network.tf`; their imports in `imports.tf` (7 APIs, AR, IP, A record). `terraform init -backend=false`, `providers lock` (both platforms), `fmt -check`, `validate`. | code, lock file | M13.0 |
 | **M13.2** | me | `secrets.tf` (3 + 3 IAM members) and `monitoring.tf` (jsondecode mapping); their imports (6 + 3). The cluster's import block only (no resource block yet). `fmt`, `validate` (expected to fail only on the missing cluster resource, which `-generate-config-out` needs). | code | M13.1 |
-| **M13.3** | **you**, then me | (1) **You:** `terraform init` (the backend; creates the empty `production` state), then `terraform plan -generate-config-out=generated_cluster.tf`. (2) **Me:** move the draft to the scratchpad, write the trimmed `cluster.tf` (decision 3), then read-only `terraform plan -lock=false` until all **19 import with zero attribute differences**. Each argument kept beyond decision 3's list is named in the notes. | `cluster.tf` | M13.2 |
+| **M13.3** | **you**, then me | (1) **You:** `terraform init` (the backend; creates the empty `production` state), then `terraform plan -generate-config-out=generated_cluster.tf`. (2) **Me:** move the draft to the scratchpad, write the trimmed `cluster.tf` (decision 3), then read-only `terraform plan -lock=false` until all **20 import with zero attribute differences**. Each argument kept beyond decision 3's list is named in the notes. | `cluster.tf` | M13.2 |
 | **M13.4** | me | Policy tests (decision 9); mutation check (each guard removed → a test fails). | tests | M13.3 |
-| **M13.5** | **you**, guided | `terraform plan -out=production.tfplan` → we read it together (`show -json`: 19 `no-op` imports) → `terraform apply production.tfplan` → `terraform plan` = **No changes**. Then I verify read-only: state in `gs://aviv-517610-tfstate/production/` (19 resources + the data source); cluster `createTime`, IP `34.117.122.90`, certificate expiry, the three policy IDs and channel attachment unchanged; the workload still paused. | live state | M13.4 |
+| **M13.5** | **you**, guided | `terraform plan -out=production.tfplan` → we read it together (`show -json`: 20 `no-op` imports) → `terraform apply production.tfplan` → `terraform plan` = **No changes**. Then I verify read-only: state in `gs://aviv-517610-tfstate/production/` (20 resources + the data source); cluster `createTime`, IP `34.117.122.90`, certificate expiry, the three policy IDs and channel attachment unchanged; the workload still paused. | live state | M13.4 |
 | **M13.6** | me | Remove `imports.tf` (read-only `plan -lock=false` still empty, by me); `infra/README.md` (production section, how to plan/apply it locally until M14); 01 (production resources now Terraform's), 04 N-3 ✅; 03 M13 ✅ as built; README status and table; PR-readiness (pytest, ruff, `fmt`, `validate` both roots, the personal-data grep); push; one PR; the M14 hand-off prompt. | docs, PR | M13.5 |
 
 After each subtask: `uv run pytest`, `uv run ruff check .`, one commit, a short report, then I wait for your "continue". **Order note:** as with bootstrap, the apply (M13.5) happens from this branch before the merge, so the PR contains exactly what was applied. Until M14 wires CI, production changes are planned and applied locally by you.
 
 ## Acceptance criteria
-- First plan = 19 import, 0 add, 0 change, 0 destroy (all imports with zero attribute differences); after the apply, `terraform plan` = no changes; after `imports.tf` is removed, still no changes.
+- First plan = 20 import, 0 add, 0 change, 0 destroy (all imports with zero attribute differences); after the apply, `terraform plan` = no changes; after `imports.tf` is removed, still no changes.
 - State in `gs://aviv-517610-tfstate/production/`; bootstrap's state untouched.
 - The cluster's `createTime` (2026-12-14T13:27:41Z), the IP `34.117.122.90`, the certificate (`ACTIVE`, 2027-01-28) and the three alert-policy IDs unchanged; the workload still paused.
 - Guards in code: `deletion_protection = true` on the cluster; `prevent_destroy` on cluster, IP, A record, 3 secrets, AR repository. No secret version anywhere.
@@ -168,4 +168,14 @@ Any workflow or CI change, `terraform` in CI, the planner's/`github-terraform`'s
 ---
 
 ## Implementation notes
-*(filled in per subtask)*
+
+### M13.1–M13.2: code (me, 2026-12-20)
+- M13.1 `b23005b`: the skeleton (versions, `gcs` backend prefix `production`, providers, variables with a channel-ID validation, `terraform.tfvars`), the 7 APIs (one local set shared by the resource and its import), the AR repository with its cleanup policies (`deploy/artifact-registry-cleanup.json` deleted, `deploy/k8s/README.md` pointer updated), the IP, the zone data source and the A record; 10 import blocks. Lock file identical to bootstrap's.
+- M13.2 `50b075a`: the 3 secrets and their `secretAccessor` members, the 3 alert policies from the JSON files (keys and decoded values checked with `terraform console`), 9 more imports and the cluster's import block. `validate` passed even with the cluster import and no resource block (the plan expected a failure there; nothing depended on it).
+
+### M13.3: the cluster draft and the first plans (you + me, 2026-12-20)
+- **You:** `terraform init` (the `gcs` backend, `hashicorp/google v8.12.0`), then `terraform plan -generate-config-out=generated_cluster.tf`: the draft was written; the plan ended with the expected *Conflicting configuration arguments* errors in the draft (`enable_autopilot`, `cluster_ipv4_cidr`, `auto_provisioning_defaults.0.disk_size`) and showed the 3 secret label updates below.
+- **Me:** the 429-line draft moved to the scratchpad (not committed). `cluster.tf` holds only decision 3's set (name, location, `enable_autopilot`, network and subnetwork in the full form the draft used, `REGULAR`, `secret_manager_config`, `deletion_protection = true`, `prevent_destroy`). **No further argument was needed and no `ignore_changes`.**
+- **Count corrected: 20, not 19.** P1–P13 are 13 resources (AR, cluster, 3 secrets, 3 IAM members, IP, A record, 3 policies); M11 wrote "12" and 06/07 carried it. Your first plan showed 19 because the draft's errors left the cluster out. Corrected here, in 05/06 (marked) and the README.
+- **The secrets' `labels`:** with `labels = { app = "avivops" }`, each secret planned an in-place update of `labels` and `terraform_labels` (`+ app = avivops`) although `effective_labels` already had it: an import leaves `labels` empty in state, because labels are non-authoritative and only what's in the config is tracked. Applying it would have been a real Secret Manager update per secret (same label, new update time/etag). Without the argument: no change. **Your decision (option A): leave `labels` out**; the label stays on the secrets, unmanaged; managing it later is a small PR that shows that one-time update. (05's note that leaving it out "would not show a change" holds; the reverse, declaring it, does.)
+- **Read-only plan afterwards (me, `-lock=false`):** **20 to import, 0 to add, 0 to change, 0 to destroy.** From `terraform show -json`: all 20 `no-op` with `importing`, **zero attribute differences** on each (cluster included), no replace paths, no deferred changes, no drift. The JSON mapping is therefore confirmed for all three policies (P5's trial): no HCL fallback.

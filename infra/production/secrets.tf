@@ -20,10 +20,10 @@ resource "google_secret_manager_secret" "avivops" {
   project   = var.project_id
   secret_id = each.key
 
-  # Non-authoritative: only the labels listed here are managed.
-  labels = {
-    app = "avivops"
-  }
+  # No `labels` argument on purpose (07-m13-plan.md, M13.3): the live secrets carry the label
+  # app=avivops, but an import leaves `labels` empty in state (labels are non-authoritative), so
+  # declaring it would plan an in-place update. The label stays on the secrets, unmanaged;
+  # managing it later is a small PR whose plan shows that one-time update.
 
   replication {
     auto {}
