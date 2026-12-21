@@ -183,3 +183,17 @@ Any workflow or CI change, `terraform` in CI, the planner's/`github-terraform`'s
 ### M13.4: policy tests (me, 2026-12-20)
 - `tests/avivops/test_infra_policy.py`: helpers take the root; the version pin, lock-file, backend-prefix and forbidden-type tests run on **both roots** (the forbidden types now also reject a secret-version data source). Production tests: `deletion_protection` and Autopilot on the cluster; `prevent_destroy` on cluster, IP, A record, secrets, AR repository; exactly the 7 APIs with `disable_on_destroy = false`; secret IAM only `secretAccessor` to the KSA principal (the string checked); alert policies from `deploy/monitoring/alert-*.json` via `fileset` + `jsondecode`; **every key in the JSON files is read by `monitoring.tf`** (derived from the mapping's `.value.…` chains, so it needs no second list); the channel only from `var.notification_channel`, no concrete channel ID in any `.tf`, and the tfvars line a channel ID; the cleanup JSON gone and the two cleanup policies in Terraform.
 - 17 → 33 tests in the file. **Mutation check** on a scratch copy: 18 mutations (each guard off, an API removed, `disable_on_destroy = true`, another role, another KSA, a secret version, a literal channel ID, an unmapped field, wrong prefix, provider version, an `@` in tfvars, a new `userLabels` key in a JSON file, the cleanup JSON back): **each fails a test**. (One first run hit a comment line instead of the code; re-run on the code: caught.)
+
+### M13.5: the import (you, guided; 2026-12-21)
+| Step | Who | Result |
+|---|---|---|
+| 1 | you | `terraform plan -out=production.tfplan` |
+| 2 | me | `terraform show -json`: Terraform 1.17.3, complete, applyable, no errors; **20 resource changes, all `no-op` with `importing`**, each with its 05 import ID, **zero attribute differences**, no unknown values, replace paths, deferred changes, drift or output changes; the zone read as a data source. Values checked: cluster `deletion_protection = true`, Autopilot, `REGULAR`; IP `34.117.122.90`; each policy on the one channel ID; the secrets' `effective_labels` `app: avivops`. The bucket's `production/default.tfstate` was still your `init`'s empty state (181 bytes, serial 1, 0 resources) |
+| 3 | you | `terraform apply production.tfplan` → *Apply complete! Resources: 20 imported, 0 added, 0 changed, 0 destroyed.* |
+| 4 | you | `terraform plan` → **No changes. Your infrastructure matches the configuration.** `production.tfplan` deleted |
+
+**Read-only verification afterwards (me, 2026-12-21):**
+- State: `gs://aviv-517610-tfstate/production/default.tfstate` (53,151 bytes, serial 2): **20 managed instances + the zone data source**, Terraform 1.17.3; no lock object left. Bootstrap's state untouched (serial 28, 37 instances, last written 2026-12-19).
+- **Nothing in GCP was written by the apply:** the cluster's `createTime` 2026-12-14T13:27:41Z (`RUNNING`, Autopilot, `REGULAR`, Secret Manager add-on, `1.36.6-gke.1146000`); `avivops-ip` `34.117.122.90` `RESERVED`; the A record `300`/`34.117.122.90`; the certificate `ACTIVE`, expiry 2027-01-28; the three policies enabled, one channel each, **last mutated 2026-12-15** (M10.3); the secrets' etags equal to M13's first re-read, label `app=avivops`, only `secretAccessor`; the AR repository last updated 2026-12-20T08:14Z (M12.5's push).
+- Workload `paused` (replicas 0, no Ingress, image `8aa2ba4769c3`); no forwarding rules.
+- Cost: nothing billable.
