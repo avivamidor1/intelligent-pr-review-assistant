@@ -12,6 +12,7 @@
 | [05-m11-plan.md](05-m11-plan.md) | M11: tool versions, the verified live inventory, the differences from 01, the import IDs and the open questions for M12/M13 |
 | [06-m12-plan.md](06-m12-plan.md) | M12: the Terraform bootstrap decisions (WIF pools, state bucket, CI identities and roles), checked against the current docs; what was applied and verified |
 | [07-m13-plan.md](07-m13-plan.md) | M13: the Terraform production stack (20 imports, no resource changes): layout, the cluster draft-and-trim, guards, secrets, alert policies from JSON; what was imported and verified |
+| [08-m14-plan.md](08-m14-plan.md) | M14: Terraform in CI (`infra.yml` plan/apply, the delete/replace guard, `infra` PR check, apply on merge before the deploy, weekly drift); first use of `github-planner` and `github-terraform` |
 
 ---
 
