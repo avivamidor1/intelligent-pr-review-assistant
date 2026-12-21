@@ -163,3 +163,12 @@ PR plans, drift runs and `testIamPermissions`: free (API reads; public-repositor
 
 ## Out of scope
 The Helm chart and `deploy.sh`'s replacement (M15/M16); app-change gating of the deploy (M16); any change to the resources (R5–R7, M17); planning bootstrap in CI (D20 as amended); PR comments with the plan (job summary only); a reviewer gate on `production` (P4); 5b and the E2E `restore` gap (06, carried forward); the certificate-renewal window (from 2026-12-29).
+
+---
+
+## Implementation notes
+
+### M14.1: the plan guard and the change detector (me, 2026-12-21)
+- `infra/check_plan.py` (stdlib only): allow-list `no-op`/`read`/`create`/`update`; refuses delete, replace (both orders), forget and any other combination, and an `errored` plan; `::error::` annotation per refusal, exit 1. Summary: counts per action, a row per resource that isn't a plain no-op (imports marked), the drift addresses. **One change from decision 4:** `applyable` is not checked. Terraform reports a plan with no changes as not applyable, which is exactly the no-op case CI must pass; `terraform apply` itself refuses a plan that can't be applied.
+- `infra/changed.sh BASE HEAD`: the three path groups of decision 2, anchored; an empty or all-zero base counts as changed; a git error is exit 2 (never read as "no change").
+- `tests/avivops/test_infra_ci.py`: 27 tests (fixture plans; a throwaway git repository for `changed.sh`). **Mutation check:** 10 mutations (delete allowed, replace mislabelled, `errored` ignored, exit 0 always, values in the summary, each path group dropped, the regex unanchored, a git error read as "no", the zero-base rule): each fails a test.
