@@ -3,6 +3,10 @@
 # <image>:<12-hex SHA>, and deploy it with deploy/deploy.sh, which keeps the paused or live
 # state. Google access through Workload Identity Federation (no key); the provider only admits
 # this workflow on main in the production environment (M8.4).
+# Since M14 (docs/avivops/phase-2/08-m14-plan.md decision 8): changes → infra-apply → deploy.
+# If the merge changed the infrastructure (infra/changed.sh), infra.yml applies production as
+# github-terraform first (no delete, replace or forget); a failed apply stops the deploy. The
+# deploy itself still runs on every run, as before (app-change gating: M16).
 name: deploy
 
 on:
@@ -17,7 +21,9 @@ on:
       - "deploy/**"
       - ".github/workflows/ci.yml"
       - ".github/workflows/deploy.yml"
-  workflow_dispatch:
+      - "infra/**"
+      - ".github/workflows/infra.yml"
+  workflow_dispatch: # also re-applies main's infrastructure (a no-op unless something drifted)
 
 permissions: {}
 
@@ -47,9 +53,54 @@ jobs:
       # push it only checks the format, so no token is minted (08-m14-plan.md decision 3).
       id-token: write
 
+  changes:
+    name: changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      infra: ${{ steps.infra.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the push's `before`, for infra/changed.sh
+      - name: Infrastructure changed?
+        id: infra
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+              echo "manual run: infra changed: yes (re-applies main)"
+              changed=true
+          else
+              rc=0
+              infra/changed.sh "$BEFORE" "$GITHUB_SHA" || rc=$?
+              case $rc in 0) changed=true ;; 1) changed=false ;; *) exit 1 ;; esac
+          fi
+          echo "changed=$changed" >>"$GITHUB_OUTPUT"
+
+  infra-apply:
+    name: infra-apply
+    needs: [ci, changes]
+    if: needs.changes.outputs.infra == 'true'
+    uses: ./.github/workflows/infra.yml
+    with:
+      mode: apply
+    permissions:
+      contents: read
+      id-token: write # for github-terraform, in infra.yml's apply job
+
   deploy:
     name: deploy
-    needs: ci
+    needs: [ci, changes, infra-apply]
+    # After the infrastructure was applied, or wasn't needed. `changes` must have succeeded too:
+    # if it failed, infra-apply is skipped and would otherwise let the deploy through.
+    if: >-
+      ${{ !cancelled() && needs.ci.result == 'success' && needs.changes.result == 'success'
+      && (needs.infra-apply.result == 'success' || needs.infra-apply.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: production

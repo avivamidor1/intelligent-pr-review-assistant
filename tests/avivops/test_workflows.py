@@ -212,6 +212,9 @@ DEPLOY_PATHS = {
     "deploy/**",
     ".github/workflows/ci.yml",
     ".github/workflows/deploy.yml",
+    # M14 (08-m14-plan.md decision 2): the infrastructure (deploy/** already covers the alert JSON).
+    "infra/**",
+    ".github/workflows/infra.yml",
 }
 
 
@@ -241,7 +244,29 @@ def test_ci_gates_the_deploy(deploy: dict[str, Any]) -> None:
     assert deploy["jobs"]["ci"]["uses"] == "./.github/workflows/ci.yml"
     # id-token only because ci.yml's infra job may request it (a nested job can't exceed its caller).
     assert deploy["jobs"]["ci"]["permissions"] == {"contents": "read", "id-token": "write"}
-    assert deploy["jobs"]["deploy"]["needs"] == "ci"
+    assert deploy["jobs"]["deploy"]["needs"] == ["ci", "changes", "infra-apply"]
+
+
+def test_infrastructure_is_applied_before_the_deploy_and_a_failure_stops_it(deploy: dict[str, Any]) -> None:
+    # 08-m14-plan.md decision 8: changes → infra-apply (only if the infrastructure changed) → deploy.
+    changes = deploy["jobs"]["changes"]
+    assert changes["permissions"] == {"contents": "read"}
+    assert changes["outputs"] == {"infra": "${{ steps.infra.outputs.changed }}"}
+    step = _step(changes, "Infrastructure changed?")
+    assert step["env"]["BEFORE"] == "${{ github.event.before }}"
+    assert 'infra/changed.sh "$BEFORE" "$GITHUB_SHA"' in step["run"]
+    assert "*) exit 1" in step["run"]  # a git error fails, never reads as "no change"
+    assert '[ "$EVENT" = workflow_dispatch ]' in step["run"]  # a manual run re-applies main
+    apply = deploy["jobs"]["infra-apply"]
+    assert apply["uses"] == "./.github/workflows/infra.yml"
+    assert apply["with"] == {"mode": "apply"}
+    assert apply["needs"] == ["ci", "changes"]
+    assert apply["if"] == "needs.changes.outputs.infra == 'true'"
+    condition = " ".join(deploy["jobs"]["deploy"]["if"].split())
+    assert condition == (
+        "${{ !cancelled() && needs.ci.result == 'success' && needs.changes.result == 'success' "
+        "&& (needs.infra-apply.result == 'success' || needs.infra-apply.result == 'skipped') }}"
+    )
 
 
 # The only jobs that may request an OIDC token. In production (the environment is part of the
@@ -256,7 +281,7 @@ OIDC_JOBS_IN_PRODUCTION = {
 }
 OIDC_JOBS_WITHOUT_ENVIRONMENT = {("infra.yml", "plan")}
 # Jobs that call a reusable workflow whose job needs the token (they grant it, nothing else).
-OIDC_CALLERS = {("ci.yml", "infra"), ("deploy.yml", "ci")}
+OIDC_CALLERS = {("ci.yml", "infra"), ("deploy.yml", "ci"), ("deploy.yml", "infra-apply")}
 
 
 def test_only_the_expected_jobs_get_an_oidc_token() -> None:
