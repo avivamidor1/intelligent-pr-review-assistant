@@ -249,7 +249,7 @@ All three: combiner `OR`, no user labels, one channel. Compared field by field, 
 | # | Area | 01 said | Live (2026-12-18) | Kind | Matters for |
 |---|---|---|---|---|---|
 | 1 | APIs | the ten APIs Phase 1 enabled | all ten on; **`cloudresourcemanager` off**; 33 others on (defaults, GKE) | addition | M12: whether to enable it (Terraform's project-level IAM and `google_project_service` usually call it) |
-| 2 | Imports | "~20 resources to import" | **28**: 10 APIs + 6 bootstrap (pool, provider, SA, 3 SA bindings) + 12 production (AR, cluster, 3 secrets, 3 secret bindings, IP, A record, 3 policies) | correction | M12/M13 acceptance counts |
+| 2 | Imports | "~20 resources to import" | **28**: 10 APIs + 6 bootstrap (pool, provider, SA, 3 SA bindings) + 12 production (AR, cluster, 3 secrets, 3 secret bindings, IP, A record, 3 policies) *(corrected in M13.3: that list is **13**, P1–P13, so 29 in all)* | correction | M12/M13 acceptance counts |
 | 3 | Secrets | name, replication not stated | automatic replication, **label `app: avivops`** on all three | addition | M13: put the label in code so Terraform manages it. Leaving it out would **not** show a change (`labels` is non-authoritative since provider 5; checked in M11.4): it would just stay unmanaged |
 | 4 | WIF provider | condition: repository ID, `main`, `deploy.yml`/`e2e.yml`, `production` | same, written with `workflow_ref.startsWith('…/deploy.yml@')` / `e2e.yml@`; five mapped attributes; no allowed audiences; display names on pool and provider | addition (exact text) | M12: the import block, verbatim |
 | 5 | `github-deployer` | "AR writer on `avivops`, `container.developer`" | those two (the writer **at repository level**) **plus `iam.workloadIdentityUser` on the SA** for the principal set `attribute.repository_id/1451926991`; display name `GitHub Actions deploy (AvivOps)`; no user keys | addition | M12: three bindings, not two; which root holds the repository-level one (M11.4) |
@@ -293,7 +293,7 @@ All 28 use the `id` form of an `import` block (Terraform ≥ 1.5). 1.17.3 also a
 **APIs: 10 `google_project_service`, split between the roots in M12 Step B (Q4)**
 `aviv-517610/<service>` for each of `artifactregistry`, `compute`, `container`, `dns`, `iam`, `iamcredentials`, `logging`, `monitoring`, `secretmanager`, `sts` (`.googleapis.com`). `disable_on_destroy`: unset or `false` leaves the API enabled when the resource is removed (8.12.0 docs); set `false` explicitly anyway, as 01 planned.
 
-**Production root (M13): 12 resources**
+**Production root (M13): 12 resources** *(corrected in M13.3: 13, P1–P13)*
 | # | Resource type | Import `id` |
 |---|---|---|
 | P1 | `google_artifact_registry_repository` | `projects/aviv-517610/locations/us-central1/repositories/avivops` |

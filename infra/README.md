@@ -5,7 +5,7 @@ Terraform describes the backend's GCP resources ([02 D14–D20](../docs/avivops/
 | Root | Holds | Applied by | Planned by | State |
 |---|---|---|---|---|
 | [`bootstrap/`](bootstrap/) | the state bucket; the APIs CI auth needs; the WIF pools and providers; the three CI service accounts and **every grant to them** | **you**, from your laptop (rarely) | you, locally (not CI: D20 as amended) | `gs://aviv-517610-tfstate/bootstrap/` |
-| `production/` (M13) | APIs, Artifact Registry, the cluster, secrets + their IAM, the static IP, the DNS record, the alert policies | CI (`github-terraform`) on merge (M14) | CI (`github-planner`) on PRs, and you | `gs://aviv-517610-tfstate/production/` |
+| [`production/`](production/) | APIs, Artifact Registry, the cluster, secrets + their IAM, the static IP, the DNS record, the alert policies | **you**, locally, until M14; then CI (`github-terraform`) on merge | you; from M14 also CI (`github-planner`) on PRs | `gs://aviv-517610-tfstate/production/` |
 
 Pinned: Terraform **1.17.3** (`required_version`), `hashicorp/google` **8.12.0** (exact, plus the committed `.terraform.lock.hcl` with hashes for `darwin_arm64` and `linux_amd64`). Upgrades are a PR that moves the local and CI versions together. Policy tests: [`tests/avivops/test_infra_policy.py`](../tests/avivops/test_infra_policy.py) (offline, in CI's `lint-test`).
 
@@ -37,7 +37,39 @@ Credentials: Application Default Credentials (`gcloud auth application-default l
 
 `gcloud services enable cloudresourcemanager.googleapis.com` → ADC login → `terraform init` (no backend yet, local state) → `plan` = 11 to import, 26 to add, 0 to change, 0 to destroy → `apply` → `backend.tf` added → `terraform init -migrate-state` → local state removed → `plan` = no changes. The `import` blocks were then removed (their IDs are in [05](../docs/avivops/phase-2/05-m11-plan.md#import-ids-28)).
 
+## Production: what's in it ([07-m13-plan.md](../docs/avivops/phase-2/07-m13-plan.md))
+
+Imported in M13.5 (20 imported, 0 changed); nothing was created. One file per area:
+
+| File | Resources | Guards |
+|---|---|---|
+| `apis.tf` | the 7 APIs the resources use | `disable_on_destroy = false` |
+| `registry.tf` | Artifact Registry `avivops` and its two cleanup policies (keep the 10 newest; delete older than 30 days) | `prevent_destroy` |
+| `cluster.tf` | the Autopilot cluster `avivops`: only Autopilot, network, `REGULAR`, the Secret Manager add-on are declared; everything else is GKE's | `deletion_protection = true`, `prevent_destroy` |
+| `secrets.tf` | the 3 secret **objects** and `secretAccessor` for the pod's KSA principal; **no values** (no versions) | `prevent_destroy` on the secrets |
+| `network.tf` | `avivops-ip`, the `api` A record; the zone `avivops-com` is only read | `prevent_destroy` |
+| `monitoring.tf` | the 3 alert policies, read from [`deploy/monitoring/alert-*.json`](../deploy/monitoring/) with `jsondecode`; the channel by ID from `terraform.tfvars` | — (M14's no-delete check) |
+
+Edit an alert policy in its JSON file, not in HCL. A new key in a JSON file must also be read by `monitoring.tf` (a test fails until it is).
+
+## Changing production (you, until M14)
+
+1. A PR with the change; CI runs the policy tests (no plan in CI yet).
+2. Plan locally and record it in the PR:
+   ```bash
+   cd infra/production
+   terraform init
+   terraform plan -out=production.tfplan
+   ```
+   Any `destroy`, `replace` or unexpected change stops you.
+3. After the merge, from `main`: `terraform apply production.tfplan` (re-plan if `main` moved), then `terraform plan` → *No changes*.
+
+From M14, `infra.yml` plans on PRs and applies on merge, and this section changes.
+
 ## Known, accepted limits
+
+- **The secrets' label `app: avivops` is not managed** (M13.3): declaring it after an import plans an in-place update (labels are non-authoritative, and an import leaves them empty in state). Managing it later is a small PR whose plan shows that one-time update.
+- **`prevent_destroy` doesn't cover a removed block** (it leaves with the block); M14's apply refuses any delete or replace.
 
 - **Project Owners and Editors can reach the state** through the bucket's default convenience bindings, and any Editor can act as the CI service accounts (`iam.serviceAccounts.actAs`), including the Compute Engine default SA (`roles/editor`). The state holds no secret values. Root fix (outside Phase 2): replace that SA's `roles/editor` (06, 5b).
 - **CI can't create a new cluster or Artifact Registry repository** (no `actAs` on the node SA; the AR role is on the existing repository only). A rebuild adds what's needed in a bootstrap PR or applies production locally.

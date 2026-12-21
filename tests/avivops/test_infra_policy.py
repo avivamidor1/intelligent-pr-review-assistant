@@ -1,6 +1,15 @@
-"""AvivOps M12.3: policy checks on the Terraform code in infra/. Offline, on the .tf text.
+"""AvivOps M12.3 / M13.4: policy checks on the Terraform code in infra/. Offline, on the .tf text.
 
-docs/avivops/phase-2/06-m12-plan.md (decisions 1, 5-7, as trimmed in M12.0b) and 02 D15-D19.
+Both roots (02 D15-D18): pinned Terraform and provider versions, the lock file, the GCS backend
+prefix, and no authoritative IAM, service-account keys or secret versions.
+
+infra/production (docs/avivops/phase-2/07-m13-plan.md decisions 4-9): deletion_protection and
+prevent_destroy on what can't be lost; exactly the seven APIs, never disabled on destroy; the
+secrets readable only by the pod's KSA principal; the alert policies read from
+deploy/monitoring/*.json, with every key the files use carried by the mapping, and the channel
+attached by ID only; the AR cleanup policy no longer in a JSON file.
+
+infra/bootstrap (06-m12-plan.md decisions 1, 5-7, as trimmed in M12.0b) and 02 D15-D19.
 Only the essentials:
 - pinned Terraform and provider versions, and the lock file;
 - no authoritative IAM, no service-account keys, no secret versions (no secret values in state);
@@ -15,6 +24,7 @@ Only the essentials:
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,6 +33,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 BOOTSTRAP = ROOT / "infra" / "bootstrap"
+PRODUCTION = ROOT / "infra" / "production"
+ROOTS = {"bootstrap": BOOTSTRAP, "production": PRODUCTION}
 M11_PLAN = ROOT / "docs" / "avivops" / "phase-2" / "05-m11-plan.md"
 
 TERRAFORM_VERSION = "1.17.3"
@@ -77,16 +89,16 @@ def _blocks(path: Path) -> list[Block]:
     return blocks
 
 
-def _all_blocks() -> list[Block]:
-    return [b for path in sorted(BOOTSTRAP.glob("*.tf")) for b in _blocks(path)]
+def _all_blocks(root: Path = BOOTSTRAP) -> list[Block]:
+    return [b for path in sorted(root.glob("*.tf")) for b in _blocks(path)]
 
 
-def _resources(rtype: str | None = None) -> list[Block]:
-    return [b for b in _all_blocks() if b.kind == "resource" and (rtype is None or b.labels[0] == rtype)]
+def _resources(rtype: str | None = None, root: Path = BOOTSTRAP) -> list[Block]:
+    return [b for b in _all_blocks(root) if b.kind == "resource" and (rtype is None or b.labels[0] == rtype)]
 
 
-def _resource(rtype: str, name: str) -> Block:
-    found = [b for b in _resources(rtype) if b.labels[1] == name]
+def _resource(rtype: str, name: str, root: Path = BOOTSTRAP) -> Block:
+    found = [b for b in _resources(rtype, root) if b.labels[1] == name]
     assert len(found) == 1, f"expected one {rtype}.{name}, found {len(found)}"
     return found[0]
 
@@ -132,8 +144,9 @@ def _has_prevent_destroy(block: Block) -> bool:
 # --- versions ---------------------------------------------------------------------------------
 
 
-def test_terraform_and_provider_versions_are_pinned_exactly() -> None:
-    terraform = [b for b in _all_blocks() if b.kind == "terraform" and "required_version" in b.body]
+@pytest.mark.parametrize("root", ROOTS.values(), ids=ROOTS.keys())
+def test_terraform_and_provider_versions_are_pinned_exactly(root: Path) -> None:
+    terraform = [b for b in _all_blocks(root) if b.kind == "terraform" and "required_version" in b.body]
     assert len(terraform) == 1
     body = terraform[0].body
     assert _attr(body, "required_version") == TERRAFORM_VERSION
@@ -141,17 +154,19 @@ def test_terraform_and_provider_versions_are_pinned_exactly() -> None:
     assert re.search(rf'version\s*=\s*"{re.escape(GOOGLE_PROVIDER_VERSION)}"', body)
 
 
-def test_state_is_in_the_gcs_bucket_under_the_bootstrap_prefix() -> None:
-    backends = [b for b in _all_blocks() if b.kind == "terraform" and "backend" in b.body]
+@pytest.mark.parametrize("prefix", ROOTS.keys())
+def test_state_is_in_the_gcs_bucket_under_the_root_s_prefix(prefix: str) -> None:
+    backends = [b for b in _all_blocks(ROOTS[prefix]) if b.kind == "terraform" and "backend" in b.body]
     assert len(backends) == 1
     m = re.search(r'backend\s+"(\w+)"\s*\{(.*?)\}', backends[0].body, re.S)
     assert m and m.group(1) == "gcs"
     assert _attr(m.group(2), "bucket") == "aviv-517610-tfstate"
-    assert _attr(m.group(2), "prefix") == "bootstrap"
+    assert _attr(m.group(2), "prefix") == prefix
 
 
-def test_lock_file_is_committed_for_both_platforms() -> None:
-    lock = (BOOTSTRAP / ".terraform.lock.hcl").read_text(encoding="utf-8")
+@pytest.mark.parametrize("root", ROOTS.values(), ids=ROOTS.keys())
+def test_lock_file_is_committed_for_both_platforms(root: Path) -> None:
+    lock = (root / ".terraform.lock.hcl").read_text(encoding="utf-8")
     assert f'version     = "{GOOGLE_PROVIDER_VERSION}"' in lock
     # One h1: hash per platform locked (darwin_arm64 for the laptop, linux_amd64 for CI).
     assert len(re.findall(r'"h1:', lock)) >= 2
@@ -160,8 +175,12 @@ def test_lock_file_is_committed_for_both_platforms() -> None:
 # --- forbidden resources ----------------------------------------------------------------------
 
 
-def test_no_authoritative_iam_keys_or_secret_versions() -> None:
-    types = {b.labels[0] for b in _resources()}
+@pytest.mark.parametrize("root", ROOTS.values(), ids=ROOTS.keys())
+def test_no_authoritative_iam_keys_or_secret_versions(root: Path) -> None:
+    types = {b.labels[0] for b in _resources(root=root)}
+    data_types = {b.labels[0] for b in _all_blocks(root) if b.kind == "data"}
+    # Reading a version would put a secret value into state just as surely as creating one.
+    assert not {t for t in data_types if t.startswith("google_secret_manager_secret_version")}
     forbidden = {
         t
         for t in types
@@ -325,3 +344,119 @@ def test_no_email_addresses_in_infra() -> None:
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             stripped = allowed.sub("", line)
             assert "@" not in stripped, f"{path.relative_to(ROOT)}:{number}: {line.strip()}"
+
+
+# --- infra/production (07-m13-plan.md) ----------------------------------------------------------
+
+PRODUCTION_APIS = {
+    "artifactregistry.googleapis.com",
+    "compute.googleapis.com",
+    "container.googleapis.com",
+    "dns.googleapis.com",
+    "logging.googleapis.com",
+    "monitoring.googleapis.com",
+    "secretmanager.googleapis.com",
+}
+MONITORING_DIR = ROOT / "deploy" / "monitoring"
+KSA_PRINCIPAL = (
+    "principal://iam.googleapis.com/projects/${var.project_number}/locations/global/"
+    "workloadIdentityPools/${var.project_id}.svc.id.goog/subject/ns/avivops/sa/avivops"
+)
+
+
+def _locals(root: Path) -> str:
+    return "\n".join(b.body for b in _all_blocks(root) if b.kind == "locals")
+
+
+def _set_local(name: str) -> set[str]:
+    m = re.search(rf"^\s*{name}\s*=\s*toset\(\[(.*?)\]\)", _locals(PRODUCTION), re.S | re.M)
+    assert m, f"local.{name} = toset([...])"
+    return set(re.findall(r'"([^"]+)"', m.group(1)))
+
+
+def test_cluster_has_deletion_protection() -> None:
+    body = _resource("google_container_cluster", "avivops", PRODUCTION).body
+    assert re.search(r"^\s*deletion_protection\s*=\s*true", body, re.M)
+    assert re.search(r"^\s*enable_autopilot\s*=\s*true", body, re.M)
+
+
+@pytest.mark.parametrize(
+    ("rtype", "name"),
+    [
+        ("google_container_cluster", "avivops"),
+        ("google_compute_global_address", "avivops"),
+        ("google_dns_record_set", "api"),
+        ("google_secret_manager_secret", "avivops"),
+        ("google_artifact_registry_repository", "avivops"),
+    ],
+)
+def test_what_cannot_be_lost_has_prevent_destroy(rtype: str, name: str) -> None:
+    assert _has_prevent_destroy(_resource(rtype, name, PRODUCTION))
+
+
+def test_exactly_the_seven_apis_never_disabled_on_destroy() -> None:
+    body = _resource("google_project_service", "production", PRODUCTION).body
+    assert _ref(body, "for_each") == "local.production_apis"
+    assert _set_local("production_apis") == PRODUCTION_APIS
+    assert re.search(r"^\s*disable_on_destroy\s*=\s*false", body, re.M)
+    assert len(_resources("google_project_service", PRODUCTION)) == 1
+
+
+def test_secrets_are_readable_only_by_the_pod() -> None:
+    assert _set_local("secrets") == {"anthropic-api-key", "github-app-private-key", "github-webhook-secret"}
+    m = re.search(r'^\s*workload_principal\s*=\s*"([^"]+)"', _locals(PRODUCTION), re.M)
+    assert m and m.group(1) == KSA_PRINCIPAL
+    members = [b for b in _resources(root=PRODUCTION) if b.labels[0].startswith("google_secret_manager_secret_iam")]
+    assert [b.labels[0] for b in members] == ["google_secret_manager_secret_iam_member"]
+    assert _attr(members[0].body, "role") == "roles/secretmanager.secretAccessor"
+    assert _ref(members[0].body, "member") == "local.workload_principal"
+
+
+# The alert policies (decision 6).
+
+
+def _json_keys(value: object) -> set[str]:
+    if isinstance(value, dict):
+        return set(value) | {k for v in value.values() for k in _json_keys(v)}
+    if isinstance(value, list):
+        return {k for v in value for k in _json_keys(v)}
+    return set()
+
+
+def test_alert_policies_are_read_from_the_json_files() -> None:
+    body = _resource("google_monitoring_alert_policy", "avivops", PRODUCTION).body
+    assert _ref(body, "for_each") == "local.alert_policies"
+    locals_text = _locals(PRODUCTION)
+    assert '"${path.module}/../../deploy/monitoring"' in locals_text
+    assert re.search(r'fileset\(local\.monitoring_dir,\s*"alert-\*\.json"\)', locals_text)
+    assert "jsondecode(file(" in locals_text
+    assert sorted(MONITORING_DIR.glob("alert-*.json"))
+
+
+def test_every_key_in_the_json_files_is_mapped() -> None:
+    """A key the mapping doesn't read would never reach GCP: adding one must fail here first."""
+    text = (PRODUCTION / "monitoring.tf").read_text(encoding="utf-8")
+    mapped = {seg for chain in re.findall(r"\.value((?:\.[A-Za-z]+)+)", text) for seg in chain.split(".") if seg}
+    for path in sorted(MONITORING_DIR.glob("alert-*.json")):
+        unmapped = _json_keys(json.loads(path.read_text(encoding="utf-8"))) - mapped
+        assert not unmapped, f"{path.name}: keys not carried by monitoring.tf: {sorted(unmapped)}"
+
+
+def test_the_channel_is_attached_by_id_from_tfvars_only() -> None:
+    body = _resource("google_monitoring_alert_policy", "avivops", PRODUCTION).body
+    assert re.search(r"^\s*notification_channels\s*=\s*\[var\.notification_channel\]", body, re.M)
+    code = "".join(p.read_text(encoding="utf-8") for p in PRODUCTION.glob("*.tf"))
+    assert not re.search(r"notificationChannels/\d", code), "a concrete channel ID belongs in terraform.tfvars only"
+    tfvars = (PRODUCTION / "terraform.tfvars").read_text(encoding="utf-8")
+    channel_lines = [ln for ln in tfvars.splitlines() if "channel" in ln and not ln.lstrip().startswith("#")]
+    assert len(channel_lines) == 1
+    assert re.fullmatch(
+        r'notification_channel\s*=\s*"projects/aviv-517610/notificationChannels/\d+"', channel_lines[0].strip()
+    )
+
+
+def test_ar_cleanup_policy_lives_only_in_terraform() -> None:
+    assert not (ROOT / "deploy" / "artifact-registry-cleanup.json").exists()
+    body = _resource("google_artifact_registry_repository", "avivops", PRODUCTION).body
+    assert body.count("cleanup_policies {") == 2
+    assert re.search(r"^\s*cleanup_policy_dry_run\s*=\s*false", body, re.M)

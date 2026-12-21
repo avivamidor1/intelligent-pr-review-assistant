@@ -114,7 +114,7 @@ Google's pages now redirect from `cloud.google.com` to `docs.cloud.google.com` (
 | **Production (7, M13)** | `artifactregistry`, `compute`, `container`, `dns`, `logging`, `monitoring`, `secretmanager` | What the resources in `infra/production` use |
 | Not managed | `serviceusage` (Terraform needs it to manage the others; managing it adds nothing), the other 32 defaults | Recorded in 05; unchanged |
 
-All imported (they're on). The import count becomes **30** (28 + `cloudresourcemanager` + `storage`): **11 in bootstrap** (B1–B6 + 5 APIs), 19 in production (12 + 7 APIs).
+All imported (they're on). The import count becomes **30** (28 + `cloudresourcemanager` + `storage`): **11 in bootstrap** (B1–B6 + 5 APIs), 19 in production (12 + 7 APIs) *(corrected in M13.3: 20, 13 + 7; P1–P13 are 13)*.
 *Alternative:* all ten in production (one place for APIs; but bootstrap would then depend on production for the APIs its own identities use). `disable_on_destroy = false` means removing a block from code never disables an API (S14). Note: `github-terraform` holds `serviceusage.serviceUsageAdmin` (decision 7), so it could disable any API through reviewed code, wherever the block lives.
 
 ### Decision 5 — The state bucket (05 Q5)
@@ -329,7 +329,7 @@ Read-only pre-checks first (by me): `cloudresourcemanager` disabled; `gs://aviv-
 - 02 D19/D20 were already updated in M12.0b.
 
 ### Carried forward from M12
-- **M13:** `infra/production/` with backend prefix `production`, the 7 production APIs and the 12 resources of 05 (P1–P13), planned and applied **locally by you** (04 N-3) with the ADC from M12.4; `google_project_service` there imports the 7 APIs (19 imports in all). `github-terraform`/`github-planner` exist but have never authenticated: M14 proves them (incl. `testIamPermissions` for the planner on a secret, decision 13).
+- **M13:** `infra/production/` with backend prefix `production`, the 7 production APIs and the 12 resources of 05 (P1–P13) *(13: corrected in M13.3)*, planned and applied **locally by you** (04 N-3) with the ADC from M12.4; `google_project_service` there imports the 7 APIs (19 imports in all). `github-terraform`/`github-planner` exist but have never authenticated: M14 proves them (incl. `testIamPermissions` for the planner on a secret, decision 13).
 - **M14:** CI plans production only (D20 as amended); `fmt`/`validate` for both roots; the planner's provider admits only `infra.yml` (any ref), `github-terraform`'s only `infra.yml@refs/heads/main` in `production`. Missing permissions fail closed and are a one-line bootstrap PR.
 - **5b** (node SA `roles/editor`), **decision 12 gap (i)** (a forwarding rule outliving the pod): outside Phase 2, recorded above.
 - Your ADC credential stays on the laptop (needed for M13); `gcloud auth application-default revoke` afterwards is optional.
