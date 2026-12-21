@@ -43,6 +43,9 @@ jobs:
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
+      # ci.yml's infra job may request it (a nested job can't get more than its caller). On a
+      # push it only checks the format, so no token is minted (08-m14-plan.md decision 3).
+      id-token: write
 
   deploy:
     name: deploy

@@ -1,0 +1,237 @@
+# Terraform in CI (M14, docs/avivops/phase-2/08-m14-plan.md decisions 1, 4, 6, 7): a reusable
+# workflow, never run on its own. Production only (D20 as amended); bootstrap is applied by you.
+#   mode: plan    ci.yml on PRs, drift.yml weekly. As github-planner (read-only), -lock=false.
+#                 Always `terraform fmt`; when the infrastructure changed (infra/changed.sh) or
+#                 for drift: validate both roots, plan production, the guard, and the proof that
+#                 the planner can't write or read secret values.
+#   mode: apply   deploy.yml on main. As github-terraform in environment production: plan with
+#                 the state lock, the guard (no delete, replace or forget), then apply the saved
+#                 plan. No changes → no apply.
+# Each WIF provider admits only this file (job_workflow_ref); github-terraform's only on main in
+# production. The repository is public: the summaries list addresses and actions, never values,
+# and plan files are never uploaded.
+name: infra
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "plan or apply"
+        type: string
+        required: true
+      drift:
+        description: "plan regardless of the changed paths, and fail if the plan has changes"
+        type: boolean
+        default: false
+
+permissions: {}
+
+# Explicit bash: GitHub then runs it with -eo pipefail.
+defaults:
+  run:
+    shell: bash
+
+# Not secret (as in deploy.yml): identifiers only.
+env:
+  PROJECT_ID: aviv-517610
+  STATE_BUCKET: aviv-517610-tfstate
+  PLANNER_PROVIDER: projects/936912439652/locations/global/workloadIdentityPools/github-planner/providers/github-planner
+  PLANNER_SA: github-planner@aviv-517610.iam.gserviceaccount.com
+  TERRAFORM_PROVIDER: projects/936912439652/locations/global/workloadIdentityPools/github-terraform/providers/github-terraform
+  TERRAFORM_SA: github-terraform@aviv-517610.iam.gserviceaccount.com
+  TF_IN_AUTOMATION: "1"
+  TF_INPUT: "0"
+
+jobs:
+  plan:
+    name: plan
+    # Not `== 'plan'`: a mistyped mode must fail here, not skip both jobs and pass.
+    if: inputs.mode != 'apply'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write # the OIDC token for github-planner; used only when the plan runs
+    steps:
+      - name: Mode
+        env:
+          MODE: ${{ inputs.mode }}
+        run: '[ "$MODE" = plan ] || { echo "::error::mode must be plan or apply, not $MODE"; exit 1; }'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the PR's base, for infra/changed.sh
+
+      - name: Infrastructure changed?
+        id: changed
+        env:
+          DRIFT: ${{ inputs.drift }}
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [ "$DRIFT" = true ]; then
+              echo "drift run: always planned"
+              changed=true
+          elif [ "$EVENT" = pull_request ]; then
+              rc=0
+              infra/changed.sh "$BASE" HEAD || rc=$?
+              case $rc in 0) changed=true ;; 1) changed=false ;; *) exit 1 ;; esac
+          else
+              echo "not a pull request ($EVENT): format check only"
+              changed=false
+          fi
+          # Only whether the token can be requested; the URL itself is never printed.
+          if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]; then oidc=yes; else oidc=no; fi
+          echo "OIDC token available: $oidc"
+          plan=$changed
+          if [ "$changed" = true ] && [ "$oidc" = no ]; then
+              if [ "$PR_AUTHOR" = "dependabot[bot]" ] || { [ "$EVENT" = pull_request ] && [ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]; }; then
+                  echo "::notice::no OIDC token (Dependabot or fork PR): plan skipped; the merge re-plans with the guard"
+                  plan=false
+              else
+                  echo "::error::no OIDC token; the plan can't run"
+                  exit 1
+              fi
+          fi
+          echo "validate=$changed" >>"$GITHUB_OUTPUT"
+          echo "plan=$plan" >>"$GITHUB_OUTPUT"
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.3" # = required_version in both roots
+          terraform_wrapper: false
+
+      - name: Format (both roots)
+        run: terraform fmt -check -recursive -diff infra
+
+      - name: Validate (both roots)
+        if: steps.changed.outputs.validate == 'true'
+        run: |
+          mkdir -p "$RUNNER_TEMP/tf-plugins"
+          export TF_PLUGIN_CACHE_DIR="$RUNNER_TEMP/tf-plugins"
+          echo "TF_PLUGIN_CACHE_DIR=$TF_PLUGIN_CACHE_DIR" >>"$GITHUB_ENV"
+          for root in bootstrap production; do
+              terraform -chdir="infra/$root" init -backend=false -lockfile=readonly
+              terraform -chdir="infra/$root" validate
+          done
+
+      - name: Authenticate to Google Cloud (WIF as github-planner, read-only)
+        id: auth
+        if: steps.changed.outputs.plan == 'true'
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: ${{ env.PLANNER_PROVIDER }}
+          service_account: ${{ env.PLANNER_SA }}
+          token_format: access_token # for the read-only proof
+
+      - name: The planner can't write or read secret values (testIamPermissions)
+        if: steps.changed.outputs.plan == 'true'
+        env:
+          ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
+        run: |
+          fail=0
+          # Fails if the response lists any permission. Only permission names are printed.
+          expect_none() {
+              local granted
+              granted=$(python3 -c 'import json, sys; print(" ".join(json.load(sys.stdin).get("permissions", [])))' <<<"$2")
+              if [ -n "$granted" ]; then
+                  echo "::error::github-planner holds $granted on $1"
+                  fail=1
+              else
+                  echo "$1: none of the tested permissions (as expected)"
+              fi
+          }
+          api=(curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" -H "Content-Type: application/json")
+          for secret in anthropic-api-key github-app-private-key github-webhook-secret; do
+              response=$("${api[@]}" -X POST -d '{"permissions": ["secretmanager.versions.access", "secretmanager.versions.add"]}' \
+                  "https://secretmanager.googleapis.com/v1/projects/$PROJECT_ID/secrets/$secret:testIamPermissions")
+              expect_none "secret $secret" "$response"
+          done
+          response=$("${api[@]}" -X POST -d '{"permissions": [
+                  "container.clusters.update", "compute.globalAddresses.delete",
+                  "dns.resourceRecordSets.update", "monitoring.alertPolicies.update",
+                  "secretmanager.secrets.setIamPolicy", "serviceusage.services.disable",
+                  "artifactregistry.repositories.update", "resourcemanager.projects.setIamPolicy"]}' \
+              "https://cloudresourcemanager.googleapis.com/v3/projects/$PROJECT_ID:testIamPermissions")
+          expect_none "project $PROJECT_ID" "$response"
+          response=$("${api[@]}" \
+              "https://storage.googleapis.com/storage/v1/b/$STATE_BUCKET/iam/testPermissions?permissions=storage.objects.create&permissions=storage.objects.delete")
+          expect_none "bucket $STATE_BUCKET" "$response"
+          exit "$fail"
+
+      - name: Plan production (read-only, no state lock)
+        id: plan
+        if: steps.changed.outputs.plan == 'true'
+        run: |
+          terraform -chdir=infra/production init -lockfile=readonly
+          rc=0
+          terraform -chdir=infra/production plan -lock=false -detailed-exitcode -out=tfplan || rc=$?
+          case $rc in 0) changes=false ;; 2) changes=true ;; *) exit "$rc" ;; esac
+          echo "changes=$changes" >>"$GITHUB_OUTPUT"
+
+      - name: Guard (no delete, replace or forget) and summary
+        if: steps.changed.outputs.plan == 'true'
+        run: terraform -chdir=infra/production show -json tfplan | python3 infra/check_plan.py
+
+      - name: Drift verdict
+        if: inputs.drift && steps.plan.outputs.changes == 'true'
+        run: |
+          echo "::error::drift: production differs from main (see the summary)"
+          exit 1
+
+      - name: Summary (no plan)
+        if: steps.changed.outputs.plan != 'true'
+        env:
+          VALIDATED: ${{ steps.changed.outputs.validate }}
+        run: |
+          if [ "$VALIDATED" = true ]; then
+              echo "Terraform: format checked, both roots validated; plan skipped (no OIDC token)." >>"$GITHUB_STEP_SUMMARY"
+          else
+              echo "Terraform: no infrastructure change; format checked only." >>"$GITHUB_STEP_SUMMARY"
+          fi
+
+  apply:
+    name: apply
+    if: inputs.mode == 'apply'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production # github-terraform's WIF condition requires it
+    permissions:
+      contents: read
+      id-token: write # the OIDC token for github-terraform
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: "1.17.3" # = required_version in both roots
+          terraform_wrapper: false
+
+      - name: Authenticate to Google Cloud (WIF as github-terraform)
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          project_id: ${{ env.PROJECT_ID }}
+          workload_identity_provider: ${{ env.TERRAFORM_PROVIDER }}
+          service_account: ${{ env.TERRAFORM_SA }}
+
+      - name: Plan production (with the state lock)
+        id: plan
+        run: |
+          terraform -chdir=infra/production init -lockfile=readonly
+          rc=0
+          terraform -chdir=infra/production plan -lock-timeout=120s -detailed-exitcode -out=tfplan || rc=$?
+          case $rc in 0) changes=false ;; 2) changes=true ;; *) exit "$rc" ;; esac
+          echo "changes=$changes" >>"$GITHUB_OUTPUT"
+
+      - name: Guard (no delete, replace or forget) and summary
+        run: terraform -chdir=infra/production show -json tfplan | python3 infra/check_plan.py
+
+      - name: Apply the saved plan
+        if: steps.plan.outputs.changes == 'true'
+        run: terraform -chdir=infra/production apply -lock-timeout=120s tfplan

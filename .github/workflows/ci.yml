@@ -1,5 +1,7 @@
 # CI (M8.2, docs/avivops/phase-1/12-m8-plan.md decisions 2, 6, 11): lint, offline tests and
-# the container smoke test. No secrets, no cloud access, no paid API calls.
+# the container smoke test. No secrets, no paid API calls. Since M14 (docs/avivops/phase-2/
+# 08-m14-plan.md decision 3) the `infra` job calls infra.yml, which plans production read-only
+# as github-planner when a PR changes the infrastructure; no other job gets cloud access.
 # Runs on pull requests, on demand, and inside deploy.yml (workflow_call), so the same checks
 # gate every deploy. There's no `push` trigger: main is tested by deploy.yml's run.
 name: ci
@@ -55,3 +57,14 @@ jobs:
         run: docker build --platform linux/amd64 -t avivops:ci .
       - name: Smoke test
         run: deploy/smoke-test.sh avivops:ci
+
+  # Required check (M14.6). Format always; validate and a read-only production plan when the PR
+  # changes the infrastructure (infra/changed.sh). Inside deploy.yml (push) only the format check.
+  infra:
+    name: infra
+    uses: ./.github/workflows/infra.yml
+    with:
+      mode: plan
+    permissions:
+      contents: read
+      id-token: write # for github-planner, in infra.yml's plan job only

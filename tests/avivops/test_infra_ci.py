@@ -12,12 +12,14 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 CHECK_PLAN = ROOT / "infra" / "check_plan.py"
@@ -204,3 +206,192 @@ def test_changed_sh_is_executable_and_strict() -> None:
     text = CHANGED.read_text(encoding="utf-8")
     assert text.startswith("#!/usr/bin/env bash\n")
     assert "set -euo pipefail" in text
+
+
+# --- infra.yml (08-m14-plan.md decisions 1, 3, 6, 7) ---------------------------------------------
+
+WORKFLOWS_DIR = ROOT / ".github" / "workflows"
+INFRA_YML = WORKFLOWS_DIR / "infra.yml"
+PRODUCTION = ROOT / "infra" / "production"
+BOOTSTRAP = ROOT / "infra" / "bootstrap"
+POOLS = "projects/936912439652/locations/global/workloadIdentityPools"
+
+
+@pytest.fixture(scope="module")
+def infra() -> dict[str, Any]:
+    return yaml.safe_load(INFRA_YML.read_text(encoding="utf-8"))
+
+
+def _named(job: dict[str, Any], prefix: str) -> dict[str, Any]:
+    matches = [s for s in job["steps"] if s.get("name", "").startswith(prefix) or s.get("uses", "").startswith(prefix)]
+    assert len(matches) == 1, f"one step starting with {prefix!r}"
+    return matches[0]
+
+
+def _index(job: dict[str, Any], prefix: str) -> int:
+    return job["steps"].index(_named(job, prefix))
+
+
+def _runs(job: dict[str, Any]) -> str:
+    return "\n".join(step.get("run", "") for step in job["steps"])
+
+
+def _terraform_commands(text: str, sub: str) -> list[str]:
+    return [line.strip() for line in text.splitlines() if re.search(rf"terraform\b.*\s{sub}(\s|$)", line)]
+
+
+def test_infra_is_reusable_only_with_a_mode_and_a_drift_switch(infra: dict[str, Any]) -> None:
+    triggers = infra.get("on", infra.get(True))
+    assert set(triggers) == {"workflow_call"}
+    inputs = triggers["workflow_call"]["inputs"]
+    assert inputs["mode"]["type"] == "string" and inputs["mode"]["required"] is True
+    assert inputs["drift"] == {**inputs["drift"], "type": "boolean", "default": False}
+    assert infra["defaults"] == {"run": {"shell": "bash"}}  # -eo pipefail: a failed show isn't masked
+
+
+def test_a_mistyped_mode_fails_instead_of_skipping_both_jobs(infra: dict[str, Any]) -> None:
+    plan, apply = infra["jobs"]["plan"], infra["jobs"]["apply"]
+    assert plan["if"] == "inputs.mode != 'apply'"
+    assert apply["if"] == "inputs.mode == 'apply'"
+    assert _index(plan, "Mode") == 0
+    assert '[ "$MODE" = plan ] ||' in _named(plan, "Mode")["run"]
+
+
+def test_each_job_uses_its_own_identity(infra: dict[str, Any]) -> None:
+    env = infra["env"]
+    assert env["PLANNER_PROVIDER"] == f"{POOLS}/github-planner/providers/github-planner"
+    assert env["PLANNER_SA"] == "github-planner@aviv-517610.iam.gserviceaccount.com"
+    assert env["TERRAFORM_PROVIDER"] == f"{POOLS}/github-terraform/providers/github-terraform"
+    assert env["TERRAFORM_SA"] == "github-terraform@aviv-517610.iam.gserviceaccount.com"
+    wif = (BOOTSTRAP / "wif.tf").read_text(encoding="utf-8")
+    iam = (BOOTSTRAP / "iam.tf").read_text(encoding="utf-8")
+    for name in ("github-planner", "github-terraform"):
+        assert f'workload_identity_pool_id = "{name}"' in wif
+        assert f'workload_identity_pool_provider_id = "{name}"' in wif
+        assert f'account_id   = "{name}"' in iam
+    plan_auth = _named(infra["jobs"]["plan"], "google-github-actions/auth@")["with"]
+    apply_auth = _named(infra["jobs"]["apply"], "google-github-actions/auth@")["with"]
+    assert plan_auth["workload_identity_provider"] == "${{ env.PLANNER_PROVIDER }}"
+    assert plan_auth["service_account"] == "${{ env.PLANNER_SA }}"
+    assert apply_auth["workload_identity_provider"] == "${{ env.TERRAFORM_PROVIDER }}"
+    assert apply_auth["service_account"] == "${{ env.TERRAFORM_SA }}"
+    for auth in (plan_auth, apply_auth):
+        assert "credentials_json" not in auth
+    # The WIF conditions: github-terraform only in production, the planner without an environment.
+    assert infra["jobs"]["apply"]["environment"] == "production"
+    assert "environment" not in infra["jobs"]["plan"]
+
+
+def test_the_plan_job_never_locks_state_and_never_applies(infra: dict[str, Any]) -> None:
+    text = _runs(infra["jobs"]["plan"])
+    plans = _terraform_commands(text, "plan")
+    assert plans and all("-lock=false" in command for command in plans)
+    assert _terraform_commands(text, "apply") == []
+    assert "-lock=false" not in _runs(infra["jobs"]["apply"])
+
+
+def test_the_apply_job_applies_only_the_saved_plan_after_the_guard(infra: dict[str, Any]) -> None:
+    job = infra["jobs"]["apply"]
+    applies = _terraform_commands(_runs(job), "apply")
+    assert applies == ["terraform -chdir=infra/production apply -lock-timeout=120s tfplan"]
+    assert "-auto-approve" not in INFRA_YML.read_text(encoding="utf-8")
+    apply_step = _named(job, "Apply the saved plan")
+    assert apply_step["if"] == "steps.plan.outputs.changes == 'true'"  # no changes, no apply
+    assert "-out=tfplan" in _named(job, "Plan production")["run"]
+    assert _index(job, "Plan production") < _index(job, "Guard") < _index(job, "Apply the saved plan")
+    assert "guard" not in apply_step.get("if", "") and "if" not in _named(job, "Guard")
+
+
+def test_every_plan_goes_through_the_guard(infra: dict[str, Any]) -> None:
+    for job in infra["jobs"].values():
+        guard = _named(job, "Guard")
+        assert guard["run"] == "terraform -chdir=infra/production show -json tfplan | python3 infra/check_plan.py"
+    # show -json goes only into the guard, never to the log.
+    shows = [line for line in INFRA_YML.read_text(encoding="utf-8").splitlines() if "show -json" in line]
+    assert all("| python3 infra/check_plan.py" in line for line in shows)
+
+
+def test_every_init_uses_the_committed_lock_file(infra: dict[str, Any]) -> None:
+    inits = _terraform_commands(INFRA_YML.read_text(encoding="utf-8"), "init")
+    assert len(inits) == 3  # validate (loop over both roots), plan, apply
+    assert all("-lockfile=readonly" in command for command in inits)
+
+
+def test_terraform_matches_both_roots_and_its_wrapper_is_off(infra: dict[str, Any]) -> None:
+    for job in infra["jobs"].values():
+        setup = _named(job, "hashicorp/setup-terraform@")["with"]
+        assert setup["terraform_wrapper"] is False
+        for root in (BOOTSTRAP, PRODUCTION):
+            required = re.search(
+                r'required_version\s*=\s*"([^"]+)"', (root / "versions.tf").read_text(encoding="utf-8")
+            )
+            assert required and setup["terraform_version"] == required.group(1)
+
+
+def test_format_always_validate_both_roots_and_plan_only_when_changed(infra: dict[str, Any]) -> None:
+    job = infra["jobs"]["plan"]
+    assert "if" not in _named(job, "Format")
+    assert _named(job, "Format")["run"] == "terraform fmt -check -recursive -diff infra"
+    validate = _named(job, "Validate")
+    assert validate["if"] == "steps.changed.outputs.validate == 'true'"
+    assert "for root in bootstrap production" in validate["run"]
+    for prefix in ("google-github-actions/auth@", "The planner can't write", "Plan production", "Guard"):
+        assert _named(job, prefix)["if"] == "steps.changed.outputs.plan == 'true'"
+    changed = _named(job, "Infrastructure changed?")["run"]
+    assert 'infra/changed.sh "$BASE" HEAD' in changed
+    assert "*) exit 1" in changed  # a git error (exit 2) fails, never reads as "no change"
+
+
+def test_only_dependabot_or_fork_prs_may_skip_the_plan_for_lack_of_a_token(infra: dict[str, Any]) -> None:
+    step = _named(infra["jobs"]["plan"], "Infrastructure changed?")
+    assert step["env"]["PR_AUTHOR"] == "${{ github.event.pull_request.user.login }}"
+    run = step["run"]
+    assert 'echo "OIDC token available: $oidc"' in run
+    assert "$ACTIONS_ID_TOKEN_REQUEST_URL" not in run.replace("${ACTIONS_ID_TOKEN_REQUEST_URL:-}", "")
+    assert '[ "$PR_AUTHOR" = "dependabot[bot]" ]' in run
+    assert '[ "$HEAD_REPO" != "$GITHUB_REPOSITORY" ]' in run
+    assert 'echo "::error::no OIDC token; the plan can\'t run"' in run
+
+
+def test_the_planner_proves_it_cannot_write_or_read_secret_values(infra: dict[str, Any]) -> None:
+    job = infra["jobs"]["plan"]
+    proof = _named(job, "The planner can't write")
+    assert proof["env"] == {"ACCESS_TOKEN": "${{ steps.auth.outputs.access_token }}"}
+    assert _named(job, "google-github-actions/auth@")["with"]["token_format"] == "access_token"
+    run = proof["run"]
+    secrets_tf = (PRODUCTION / "secrets.tf").read_text(encoding="utf-8")
+    names = re.findall(r'^\s+"([a-z-]+)",$', secrets_tf.split("toset([", 1)[1].split("])", 1)[0], re.M)
+    assert len(names) == 3
+    assert f"for secret in {' '.join(names)}; do" in run
+    assert '"secretmanager.versions.access"' in run
+    assert "cloudresourcemanager.googleapis.com/v3/projects/$PROJECT_ID:testIamPermissions" in run
+    assert "iam/testPermissions?permissions=storage.objects.create&permissions=storage.objects.delete" in run
+    assert 'exit "$fail"' in run
+    assert (
+        _index(job, "google-github-actions/auth@")
+        < _index(job, "The planner can't write")
+        < _index(job, "Plan production")
+    )
+
+
+def test_a_drift_run_fails_on_any_planned_change(infra: dict[str, Any]) -> None:
+    verdict = _named(infra["jobs"]["plan"], "Drift verdict")
+    assert verdict["if"] == "inputs.drift && steps.plan.outputs.changes == 'true'"
+    assert "exit 1" in verdict["run"]
+    assert 'if [ "$DRIFT" = true ]' in _named(infra["jobs"]["plan"], "Infrastructure changed?")["run"]
+
+
+def test_nothing_leaks_into_public_logs_or_artifacts() -> None:
+    text = INFRA_YML.read_text(encoding="utf-8")
+    for word in ("upload-artifact", "terraform output", "TF_LOG", "${{ secrets.", "set -x"):
+        assert word not in text
+
+
+def test_every_run_block_is_valid_bash_without_inline_expressions(infra: dict[str, Any]) -> None:
+    # No actionlint/shellcheck here; at least the syntax. Values reach scripts through env only.
+    for job_name, job in infra["jobs"].items():
+        for step in job["steps"]:
+            if "run" in step:
+                assert "${{" not in step["run"], f"{job_name}: {step.get('name')}"
+                result = subprocess.run(["bash", "-n"], input=step["run"], capture_output=True, text=True)
+                assert result.returncode == 0, f"{job_name}: {step.get('name')}: {result.stderr}"
