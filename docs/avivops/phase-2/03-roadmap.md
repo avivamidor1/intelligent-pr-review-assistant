@@ -23,7 +23,7 @@ flowchart LR
 |---|---|---|---|
 | M11 | Baseline & inventory | ✅ 2026-12-18 | No (read-only commands) |
 | M12 | Terraform bootstrap | ✅ 2026-12-20 | Yes: new bucket, 2 service accounts, WIF providers; existing pool/provider/deployer imported unchanged |
-| M13 | Terraform production stack (imports) | ⬜ | Only Terraform state (imports); no resource changes |
+| M13 | Terraform production stack (imports) | ✅ 2026-12-21 | Only Terraform state (imports); no resource changes |
 | M14 | Terraform in CI | ⬜ | Workflows; the first CI apply is a no-op |
 | M15 | Helm chart (offline) | ⬜ | No |
 | M16 | Helm in CI | ⬜ | Yes: Helm adopts the workload; deploys go through Helm |
@@ -77,6 +77,7 @@ M15 can be developed in parallel with M12–M14 (it's offline), but it merges be
 - **Dependencies:** M12.
 - **Acceptance:** plan before apply = *N to import, 0 add, 0 change, 0 destroy* (or listed in-place changes we accept); after apply, plan is empty; cluster creation time, IP address, certificate, alert policy IDs unchanged.
 - **Testing:** offline checks; the reviewed plans.
+- **As built (2026-12-20/21, [07-m13-plan.md](07-m13-plan.md)):** subtasks regrouped (M13.1 skeleton, APIs, AR, IP, DNS; M13.2 secrets, alert policies; M13.3 cluster; M13.4 tests; M13.5 import; M13.6 docs). `infra/production/`: Terraform 1.17.3 / google 8.12.0 exact, lock file for two platforms, backend prefix `production`; the 7 APIs; AR with its cleanup policies (the JSON file deleted); the cluster from the `-generate-config-out` draft trimmed to 7 arguments (Autopilot, network, subnetwork, `REGULAR`, Secret Manager add-on, `deletion_protection`, `prevent_destroy`) with **zero differences and no `ignore_changes`**; 3 secrets (objects only; their label left unmanaged, your choice, because declaring it planned an in-place update) and their `secretAccessor` members; IP and A record (zone as a data source); the 3 alert policies from the JSON files via `jsondecode` (no HCL fallback needed). **20 imports, not 19** (P1–P13 are 13 resources; M11's "12" corrected). M13.4: `test_infra_policy.py` covers both roots (33 tests; 18 mutations caught). M13.5 (you): plan read with `show -json` (20 `no-op` imports, zero differences), apply **20 imported / 0 added / 0 changed / 0 destroyed**, plan empty; nothing in GCP modified (cluster `createTime`, IP, certificate, policy mutation times, secret etags unchanged); workload paused. M13.6: import blocks removed (plan still empty). 876 passed, `ruff check .` clean.
 
 ## M14 — Terraform in CI
 

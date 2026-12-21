@@ -1,5 +1,5 @@
 # The APIs the resources in this root use (06-m12-plan.md decision 4). All seven were already
-# enabled and are imported (M13). The APIs CI authentication needs are in infra/bootstrap.
+# enabled and were imported in M13.5. The APIs CI authentication needs are in infra/bootstrap.
 #
 # disable_on_destroy = false: removing a block from code never disables an API.
 locals {

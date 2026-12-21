@@ -1,6 +1,6 @@
 # 07 — M13 plan (Step B): Terraform production stack (imports)
 
-> Written 2026-12-20 · **Status: approved 2026-12-20, decisions 1–9 as written** (incl. decision 2: my read-only `terraform plan -lock=false` runs in `infra/production/`). Nothing below is built yet; nothing in GCP has changed.
+> Written 2026-12-20 · **Status: done 2026-12-21 (M13.0–M13.6).** Approved 2026-12-20, decisions 1–9 as written (incl. decision 2: my read-only `terraform plan -lock=false` runs in `infra/production/`). One choice made during M13.3: the secrets' `labels` left out (your option A). Import count corrected to **20** (13 resources + 7 APIs). Production imported 2026-12-21: 20 imported, 0 changed; no GCP resource modified.
 > Branch: `avivops/m13-terraform-production` (from `main` at `85cd39d`).
 > **M13 changes only Terraform state.** Every resource below already exists and is imported; the acceptance bar is *20 to import, 0 to add, 0 to change, 0 to destroy* (*corrected in M13.3*: 05's production list P1–P13 is **13** resources, not the 12 that 05, 06 and this plan first said; 7 APIs + 13 = 20). The plan and the apply are yours, locally, with your existing ADC (04 N-3). Kept proportionate for a solo project, as trimmed in M12.0b.
 
@@ -197,3 +197,15 @@ Any workflow or CI change, `terraform` in CI, the planner's/`github-terraform`'s
 - **Nothing in GCP was written by the apply:** the cluster's `createTime` 2026-12-14T13:27:41Z (`RUNNING`, Autopilot, `REGULAR`, Secret Manager add-on, `1.36.6-gke.1146000`); `avivops-ip` `34.117.122.90` `RESERVED`; the A record `300`/`34.117.122.90`; the certificate `ACTIVE`, expiry 2027-01-28; the three policies enabled, one channel each, **last mutated 2026-12-15** (M10.3); the secrets' etags equal to M13's first re-read, label `app=avivops`, only `secretAccessor`; the AR repository last updated 2026-12-20T08:14Z (M12.5's push).
 - Workload `paused` (replicas 0, no Ingress, image `8aa2ba4769c3`); no forwarding rules.
 - Cost: nothing billable.
+
+### M13.6: docs and PR (me, 2026-12-21)
+- `infra/production/imports.tf` removed; a read-only `terraform plan -lock=false -detailed-exitcode` (me) afterwards: **No changes** (exit code 0).
+- [`infra/README.md`](../../../infra/README.md): production's contents and guards, how to change it locally until M14, the accepted limits (the unmanaged label; `prevent_destroy` and removed blocks). 01 (production rows now Terraform's; the secrets' label), 04 N-3 ✅, 03 M13 ✅ as built, README status and table.
+- PR-readiness: pytest, `ruff check .`, `terraform fmt -check` + `validate` in both roots, the personal-data grep on the branch's diff.
+
+### Carried forward from M13
+- **M14:** CI plans and applies `infra/production` (D20): `github-planner` (plan on PRs, `-lock=false`) and `github-terraform` (apply on merge) authenticate for the first time; their roles are untested until then (a missing one fails closed; a one-line bootstrap PR). The planner needs to read everything production refreshes: the APIs, AR, the cluster, secrets and their IAM, the IP, the zone and record, the alert policies (06 decision 7 lists a role for each). `infra.yml`'s apply must refuse any delete or replace (covers removed blocks, which `prevent_destroy` doesn't). `fmt`/`validate` for both roots. The `testIamPermissions` proof that the planner can't read secret values (06 decision 13).
+- **Not managed, by choice:** the secrets' label `app: avivops` (M13.3); possibly a small PR later (M17's representative changes are a natural place).
+- **Until M14 merges:** production changes are planned and applied locally by you ([`infra/README.md`](../../../infra/README.md)).
+- **5b** (node SA `roles/editor`) and the E2E `restore` gap (06): outside Phase 2.
+- From 2026-12-29: certificate renewal live window (before 2027-01-28); before 2027-03-15: renew the E2E token.

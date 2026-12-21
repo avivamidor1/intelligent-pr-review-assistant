@@ -77,7 +77,7 @@ Same principle as Phase 1: **offline first, then a no-op against the real thing,
 |---|---|---|---|
 | Terraform | **1.17.3** | `brew install hashicorp/tap/terraform` (not in Homebrew core) + `brew pin terraform` | locally (brew); `required_version = "1.17.3"` in both roots (M12/M13); CI setup step (M14) |
 | Helm | **4.3.3** | `brew install helm` + `brew pin helm` | locally (brew); CI (M15) |
-| Google provider `hashicorp/google` | **8.12.0** (latest on 2026-12-18) | `terraform init` | `version = "8.12.0"` (exact) + the committed `.terraform.lock.hcl` (`darwin_arm64`, `linux_amd64`) in `infra/bootstrap` (M12); the same in `infra/production` (M13) |
+| Google provider `hashicorp/google` | **8.12.0** (latest on 2026-12-18) | `terraform init` | `version = "8.12.0"` (exact) + the committed `.terraform.lock.hcl` (`darwin_arm64`, `linux_amd64`) in `infra/bootstrap` (M12) and `infra/production` (M13) |
 
 Upgrades are a normal PR that moves the local and CI versions together (04 §4).
 
@@ -85,11 +85,12 @@ Upgrades are a normal PR that moves the local and CI versions together (04 §4).
 
 Phase 1's docs use "Phase 2" loosely for the later product work in [02-architecture.md §9](../phase-1/02-architecture.md#9-phase-1-vs-future-extensions) (durable queue, database, multiple replicas, Gateway API instead of Ingress, Check Runs). **None of that is in this Phase 2.** The service, the image and the edge (Ingress + ManagedCertificate) stay as they are; only how they are described and deployed changes. Also out: Argo CD / Flux, a staging cluster, Terraform for GitHub settings, Binary Authorization.
 
-## Current status (2026-12-20)
+## Current status (2026-12-21)
 - ✅ Step A written (this folder) and approved: P1–P9 as written, Q1–Q3 answered above.
 - ✅ **M11 Baseline & inventory** ([05-m11-plan.md](05-m11-plan.md)): Terraform 1.17.3 and Helm 4.3.3 installed and pinned; every resource in 01 §2 verified read-only (no differences in what exists, 15 settings/records corrected or added); 28 import IDs; **seven open questions for M12 Step B**, all undecided (the WIF pool design among them).
 - ✅ **M12 Terraform bootstrap** ([06-m12-plan.md](06-m12-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra/bootstrap/` applied by you; state in `gs://aviv-517610-tfstate/bootstrap/`; the WIF pool `github`, provider `github-actions` and `github-deployer` imported with no change; new identities `github-terraform` and `github-planner`, each with its own pool and provider (not yet used: M14); D20 amended (CI plans production only). Phase 1's deploy and E2E re-proven through the imported identity (2026-12-20).
-- ⬜ M13–M17 not started. Workload paused (image `8aa2ba4769c3`); certificate renewal from 2026-12-29 (expiry 2027-01-28); E2E token expires 2027-03-15.
+- ✅ **M13 Terraform production stack** ([07-m13-plan.md](07-m13-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra/production/` imported by you with **20 imported, 0 changed** (7 APIs, AR + cleanup policies, the Autopilot cluster, 3 secrets + their IAM, IP, A record, 3 alert policies from the JSON files); state in `gs://aviv-517610-tfstate/production/`; plan empty; no GCP resource modified. Until M14, production is planned and applied locally by you.
+- ⬜ M14–M17 not started. Workload paused (image `8aa2ba4769c3`); certificate renewal from 2026-12-29 (expiry 2027-01-28); E2E token expires 2027-03-15.
 
 ## Git and session workflow
 Unchanged from Phase 1: one branch and one PR per milestone (e.g. `avivops/m12-terraform-bootstrap`), one commit per subtask with tests passing, you merge, one new session per milestone, Step B (milestone plan) and Step C (subtask) approvals inside each milestone. Each milestone's Step B plan becomes `05-m11-plan.md`, `06-m12-plan.md`, … in this folder.
