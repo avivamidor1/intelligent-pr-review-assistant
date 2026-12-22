@@ -24,7 +24,7 @@ flowchart LR
 | M11 | Baseline & inventory | ✅ 2026-12-18 | No (read-only commands) |
 | M12 | Terraform bootstrap | ✅ 2026-12-20 | Yes: new bucket, 2 service accounts, WIF providers; existing pool/provider/deployer imported unchanged |
 | M13 | Terraform production stack (imports) | ✅ 2026-12-21 | Only Terraform state (imports); no resource changes |
-| M14 | Terraform in CI | 🟨 built and proven on its PR (2026-12-22); the merge proves the apply | Workflows; the first CI apply is a no-op |
+| M14 | Terraform in CI | ✅ 2026-12-22 | Workflows; the first CI apply is a no-op |
 | M15 | Helm chart (offline) | ⬜ | No |
 | M16 | Helm in CI | ⬜ | Yes: Helm adopts the workload; deploys go through Helm |
 | M17 | Representative changes, runbook, docs | ⬜ | Yes: the test matrix, each through a PR |
@@ -93,7 +93,7 @@ M15 can be developed in parallel with M12–M14 (it's offline), but it merges be
 - **Dependencies:** M13.
 - **Acceptance:** a PR touching `infra/**` shows a plan; a merge applies it; a planned destroy fails the job before any change; `github-planner` can't write (an apply attempt with it fails).
 - **Testing:** offline workflow tests; the live no-op run.
-- **As built (2026-12-21/22, [08-m14-plan.md](08-m14-plan.md)):** subtasks regrouped (M14.1 guard and change detector; M14.2 `infra.yml` + `ci.yml`; M14.3 `deploy.yml`; M14.4 `drift.yml`; M14.5 the planner's first run; M14.6 ruleset; M14.7 docs; M14.8 the merge). The guard is Python (`infra/check_plan.py`), not `jq`, so it is tested offline, and it runs on PR plans too. "`github-planner` can't write" is shown with `testIamPermissions` instead of a failing apply attempt. "If app changed" deferred to M16. M14.5: `github-planner` logged in at the first try with no missing role, plan = **No changes**. M14.6 (you): `infra / plan` required. **Open until the merge (M14.8):** `github-terraform`'s first login and the no-op apply, the first drift run, Dependabot's OIDC behaviour.
+- **As built (2026-12-21/22, [08-m14-plan.md](08-m14-plan.md)):** subtasks regrouped (M14.1 guard and change detector; M14.2 `infra.yml` + `ci.yml`; M14.3 `deploy.yml`; M14.4 `drift.yml`; M14.5 the planner's first run; M14.6 ruleset; M14.7 docs; M14.8 the merge). The guard is Python (`infra/check_plan.py`), not `jq`, so it is tested offline, and it runs on PR plans too. "`github-planner` can't write" is shown with `testIamPermissions` instead of a failing apply attempt. "If app changed" deferred to M16. M14.5: `github-planner` logged in at the first try with no missing role, plan = **No changes**. M14.6 (you): `infra / plan` required. M14.8 (the merge): `github-terraform` logged in at the first try with no missing role, plan = **No changes** and nothing applied; deploy, E2E and the first drift run passed; workload paused. **Still open:** Dependabot's OIDC behaviour, read from its next PR.
 
 ## M15 — Helm chart (offline)
 
