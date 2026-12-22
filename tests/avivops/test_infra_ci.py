@@ -395,3 +395,29 @@ def test_every_run_block_is_valid_bash_without_inline_expressions(infra: dict[st
                 assert "${{" not in step["run"], f"{job_name}: {step.get('name')}"
                 result = subprocess.run(["bash", "-n"], input=step["run"], capture_output=True, text=True)
                 assert result.returncode == 0, f"{job_name}: {step.get('name')}: {result.stderr}"
+
+
+# --- drift.yml (08-m14-plan.md decision 5) -------------------------------------------------------
+
+
+def test_drift_is_weekly_or_manual_read_only_and_never_applies() -> None:
+    drift = yaml.safe_load((WORKFLOWS_DIR / "drift.yml").read_text(encoding="utf-8"))
+    triggers = drift.get("on", drift.get(True))
+    assert set(triggers) == {"schedule", "workflow_dispatch"}
+    assert len(triggers["schedule"]) == 1
+    minute, hour, day, month, weekday = triggers["schedule"][0]["cron"].split()
+    assert minute.isdigit() and hour.isdigit() and weekday.isdigit()  # once a week
+    assert (day, month) == ("*", "*")
+    assert set(drift["jobs"]) == {"drift"}
+    job = drift["jobs"]["drift"]
+    assert job["uses"] == "./.github/workflows/infra.yml"
+    assert job["with"] == {"mode": "plan", "drift": True}
+
+
+def test_only_the_deploy_applies_infrastructure() -> None:
+    applying = set()
+    for path in WORKFLOWS_DIR.glob("*.yml"):
+        for name, job in yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"].items():
+            if job.get("uses") == "./.github/workflows/infra.yml" and job["with"]["mode"] != "plan":
+                applying.add((path.name, name))
+    assert applying == {("deploy.yml", "infra-apply")}

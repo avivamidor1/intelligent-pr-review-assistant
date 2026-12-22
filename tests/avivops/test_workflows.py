@@ -281,7 +281,12 @@ OIDC_JOBS_IN_PRODUCTION = {
 }
 OIDC_JOBS_WITHOUT_ENVIRONMENT = {("infra.yml", "plan")}
 # Jobs that call a reusable workflow whose job needs the token (they grant it, nothing else).
-OIDC_CALLERS = {("ci.yml", "infra"), ("deploy.yml", "ci"), ("deploy.yml", "infra-apply")}
+OIDC_CALLERS = {
+    ("ci.yml", "infra"),
+    ("deploy.yml", "ci"),
+    ("deploy.yml", "infra-apply"),
+    ("drift.yml", "drift"),
+}
 
 
 def test_only_the_expected_jobs_get_an_oidc_token() -> None:
