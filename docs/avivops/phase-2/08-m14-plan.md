@@ -1,6 +1,6 @@
 # 08 — M14 plan (Step B): Terraform in CI
 
-> Written 2026-12-21 · **Status: approved 2026-12-21, decisions 1–10 as written.** Nothing below is built yet; no workflow has changed and nothing in GCP has been touched.
+> Written 2026-12-21 · **Status: approved 2026-12-21, decisions 1–10 as written.** M14.0–M14.7 done 2026-12-22 ([PR 34](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/34)); **M14.8 (the merge, the first CI apply) open**. What differs from the decisions is in the implementation notes.
 > Branch: `avivops/m14-terraform-ci` (from `main` at `bcebee7`).
 > **M14 changes workflows only.** `github-planner` and `github-terraform` authenticate for the first time. The first CI apply must be a no-op. Kept proportionate for a solo project, as M12.0b and M13 were.
 
@@ -186,3 +186,15 @@ The Helm chart and `deploy.sh`'s replacement (M15/M16); app-change gating of the
 ### M14.4: `drift.yml` (me, 2026-12-22)
 - As decision 5: Mondays 06:17 UTC + `workflow_dispatch`; one job calling `infra.yml` with `mode: plan`, `drift: true`. Nothing else in the file; the read-only identity, the plan and the failure on any change are `infra.yml`'s.
 - Tests: weekly or manual only, plan mode with the drift switch, `drift.yml:drift` among the OIDC callers, and **`deploy.yml:infra-apply` is the only job in any workflow that calls `infra.yml` in another mode than `plan`**. **Mutation check:** 5 mutations (apply mode, the switch off, daily, on PRs, no `id-token`): each fails a test.
+
+### M14.5: the planner's first run (me, 2026-12-22)
+- [Run 51025295976](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51025295976), check **`infra / plan`**, 19 s, green: `infra changed: yes`; OIDC token available; login as `github-planner`; both roots valid; the read-only proof empty for the 3 secrets, the project and the bucket; all 20 resources and the zone read; **No changes**; the guard passed. **No role was missing**, so no bootstrap PR. `infra / apply` shows as skipped on PRs, as intended.
+- The nested `id-token` grant (decision 3) was accepted by GitHub. S1's open point (the ref in `job_workflow_ref`) is still open: only the merge proves it.
+- The public log was searched for tokens, keys and email addresses: only the two CI service-account names.
+
+### M14.6: ruleset (you, 2026-12-22)
+- `infra / plan` added to `main`'s required checks next to `lint-test` and `image`; read back with the API: active, no bypass actors. PRs opened before M14 (Dependabot's #32) need a rebase to get the check.
+
+### M14.7: the positive control and the docs (me, 2026-12-22)
+- **Change to decision 7, approved by you:** on each secret the proof now also asks for `secretmanager.secrets.get`, which the planner holds, and requires exactly that one back. Google answers with an empty list for a secret that doesn't exist (S5), so "nothing granted" alone would also have passed for a wrong name. New test: the step's own script runs against a fake `curl` (5 cases). 4 mutations, each caught.
+- Docs: `infra/README.md` (changing production through a PR, the guard, drift, limits), 02 D20 as built, 03, 04 N-3/N-4, README.

@@ -134,22 +134,25 @@ jobs:
           ACCESS_TOKEN: ${{ steps.auth.outputs.access_token }}
         run: |
           fail=0
-          # Fails if the response lists any permission. Only permission names are printed.
-          expect_none() {
+          # Fails unless the response lists exactly the expected permissions ("" = none). Only
+          # permission names are printed.
+          expect() {
               local granted
               granted=$(python3 -c 'import json, sys; print(" ".join(json.load(sys.stdin).get("permissions", [])))' <<<"$2")
-              if [ -n "$granted" ]; then
-                  echo "::error::github-planner holds $granted on $1"
+              if [ "$granted" != "$3" ]; then
+                  echo "::error::github-planner on $1: holds '${granted:-none}', expected '${3:-none}'"
                   fail=1
               else
-                  echo "$1: none of the tested permissions (as expected)"
+                  echo "$1: ${granted:-none} of the tested permissions (as expected)"
               fi
           }
           api=(curl -fsS -H "Authorization: Bearer $ACCESS_TOKEN" -H "Content-Type: application/json")
+          # secrets.get is held (secretmanager.viewer) and must come back: Google answers with an
+          # empty list for a secret that doesn't exist, so "none" alone could pass by mistake.
           for secret in anthropic-api-key github-app-private-key github-webhook-secret; do
-              response=$("${api[@]}" -X POST -d '{"permissions": ["secretmanager.versions.access", "secretmanager.versions.add"]}' \
+              response=$("${api[@]}" -X POST -d '{"permissions": ["secretmanager.secrets.get", "secretmanager.versions.access", "secretmanager.versions.add"]}' \
                   "https://secretmanager.googleapis.com/v1/projects/$PROJECT_ID/secrets/$secret:testIamPermissions")
-              expect_none "secret $secret" "$response"
+              expect "secret $secret" "$response" secretmanager.secrets.get
           done
           response=$("${api[@]}" -X POST -d '{"permissions": [
                   "container.clusters.update", "compute.globalAddresses.delete",
@@ -157,10 +160,10 @@ jobs:
                   "secretmanager.secrets.setIamPolicy", "serviceusage.services.disable",
                   "artifactregistry.repositories.update", "resourcemanager.projects.setIamPolicy"]}' \
               "https://cloudresourcemanager.googleapis.com/v3/projects/$PROJECT_ID:testIamPermissions")
-          expect_none "project $PROJECT_ID" "$response"
+          expect "project $PROJECT_ID" "$response" ""
           response=$("${api[@]}" \
               "https://storage.googleapis.com/storage/v1/b/$STATE_BUCKET/iam/testPermissions?permissions=storage.objects.create&permissions=storage.objects.delete")
-          expect_none "bucket $STATE_BUCKET" "$response"
+          expect "bucket $STATE_BUCKET" "$response" ""
           exit "$fail"
 
       - name: Plan production (read-only, no state lock)

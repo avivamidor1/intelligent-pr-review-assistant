@@ -374,6 +374,43 @@ def test_the_planner_proves_it_cannot_write_or_read_secret_values(infra: dict[st
     )
 
 
+HELD = {"permissions": ["secretmanager.secrets.get"]}
+
+
+@pytest.mark.parametrize(
+    ("secret", "project", "bucket", "ok"),
+    [
+        (HELD, {}, {}, True),
+        ({}, {}, {}, False),  # an unknown secret answers with an empty list: not a proof
+        ({"permissions": [*HELD["permissions"], "secretmanager.versions.access"]}, {}, {}, False),
+        (HELD, {"permissions": ["container.clusters.update"]}, {}, False),
+        (HELD, {}, {"permissions": ["storage.objects.create"]}, False),
+    ],
+)
+def test_the_proof_step_accepts_only_the_expected_permissions(
+    infra: dict[str, Any], tmp_path: Path, secret: Any, project: Any, bucket: Any, ok: bool
+) -> None:
+    # The step's own script, with a fake curl that answers by URL.
+    curl = tmp_path / "curl"
+    curl.write_text(
+        '#!/usr/bin/env bash\ncase "${!#}" in\n'
+        f"*secretmanager*) echo '{json.dumps(secret)}' ;;\n"
+        f"*cloudresourcemanager*) echo '{json.dumps(project)}' ;;\n"
+        f"*storage*) echo '{json.dumps(bucket)}' ;;\n*) exit 22 ;;\nesac\n"
+    )
+    curl.chmod(0o755)
+    env = {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ['PATH']}",
+        "ACCESS_TOKEN": "fake-token",
+        **{key: infra["env"][key] for key in ("PROJECT_ID", "STATE_BUCKET")},
+    }
+    run = _named(infra["jobs"]["plan"], "The planner can't write")["run"]
+    result = subprocess.run(["bash", "-eo", "pipefail", "-c", run], env=env, capture_output=True, text=True)
+    assert (result.returncode == 0) is ok, result.stdout + result.stderr
+    assert ("::error::" in result.stdout) is not ok
+    assert "fake-token" not in result.stdout + result.stderr
+
+
 def test_a_drift_run_fails_on_any_planned_change(infra: dict[str, Any]) -> None:
     verdict = _named(infra["jobs"]["plan"], "Drift verdict")
     assert verdict["if"] == "inputs.drift && steps.plan.outputs.changes == 'true'"
