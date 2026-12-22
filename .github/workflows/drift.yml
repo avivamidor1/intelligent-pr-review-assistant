@@ -1,0 +1,25 @@
+# Weekly drift report (M14.5 in the roadmap; docs/avivops/phase-2/08-m14-plan.md decision 5):
+# plans infra/production read-only, as github-planner, and fails if production differs from
+# main. It never applies: the next merge that touches the infrastructure, or a manual deploy
+# run, brings production back to the code. GitHub emails a failed scheduled run to whoever last
+# changed the cron line. In a public repository GitHub disables schedules after 60 days without
+# activity: re-enable it in the Actions tab.
+name: drift
+
+on:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays, 06:17 UTC
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  drift:
+    name: drift
+    uses: ./.github/workflows/infra.yml
+    with:
+      mode: plan
+      drift: true
+    permissions:
+      contents: read
+      id-token: write # for github-planner, in infra.yml's plan job

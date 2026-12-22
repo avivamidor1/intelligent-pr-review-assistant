@@ -12,6 +12,7 @@
 | [05-m11-plan.md](05-m11-plan.md) | M11: tool versions, the verified live inventory, the differences from 01, the import IDs and the open questions for M12/M13 |
 | [06-m12-plan.md](06-m12-plan.md) | M12: the Terraform bootstrap decisions (WIF pools, state bucket, CI identities and roles), checked against the current docs; what was applied and verified |
 | [07-m13-plan.md](07-m13-plan.md) | M13: the Terraform production stack (20 imports, no resource changes): layout, the cluster draft-and-trim, guards, secrets, alert policies from JSON; what was imported and verified |
+| [08-m14-plan.md](08-m14-plan.md) | M14: Terraform in CI (`infra.yml` plan/apply, the delete/replace guard, `infra` PR check, apply on merge before the deploy, weekly drift); first use of `github-planner` and `github-terraform` |
 
 ---
 
@@ -67,7 +68,7 @@ Same principle as Phase 1: **offline first, then a no-op against the real thing,
 
 | # | Question | Needed by | Decision |
 |---|---|---|---|
-| Q1 | Run a weekly scheduled `terraform plan` to report drift (free, read-only)? | M14 | **Yes**: weekly, read-only, report only, never apply (M14.5) |
+| Q1 | Run a weekly scheduled `terraform plan` to report drift (free, read-only)? | M14 | **Yes**: weekly, read-only, report only, never apply (`drift.yml`, M14.4) |
 | Q2 | Exact Terraform and Helm versions | M11 | **The latest stable releases**, chosen and pinned in M11 (locally and in CI) |
 | Q3 | Use the certificate-renewal live window (from 2026-12-29, before 2027-01-28) for M16/M17's live tests? | M16 | **Yes, if the timing aligns**: one live window instead of two; otherwise separate windows |
 
@@ -85,12 +86,13 @@ Upgrades are a normal PR that moves the local and CI versions together (04 §4).
 
 Phase 1's docs use "Phase 2" loosely for the later product work in [02-architecture.md §9](../phase-1/02-architecture.md#9-phase-1-vs-future-extensions) (durable queue, database, multiple replicas, Gateway API instead of Ingress, Check Runs). **None of that is in this Phase 2.** The service, the image and the edge (Ingress + ManagedCertificate) stay as they are; only how they are described and deployed changes. Also out: Argo CD / Flux, a staging cluster, Terraform for GitHub settings, Binary Authorization.
 
-## Current status (2026-12-21)
+## Current status (2026-12-22)
 - ✅ Step A written (this folder) and approved: P1–P9 as written, Q1–Q3 answered above.
 - ✅ **M11 Baseline & inventory** ([05-m11-plan.md](05-m11-plan.md)): Terraform 1.17.3 and Helm 4.3.3 installed and pinned; every resource in 01 §2 verified read-only (no differences in what exists, 15 settings/records corrected or added); 28 import IDs; **seven open questions for M12 Step B**, all undecided (the WIF pool design among them).
 - ✅ **M12 Terraform bootstrap** ([06-m12-plan.md](06-m12-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra/bootstrap/` applied by you; state in `gs://aviv-517610-tfstate/bootstrap/`; the WIF pool `github`, provider `github-actions` and `github-deployer` imported with no change; new identities `github-terraform` and `github-planner`, each with its own pool and provider (not yet used: M14); D20 amended (CI plans production only). Phase 1's deploy and E2E re-proven through the imported identity (2026-12-20).
-- ✅ **M13 Terraform production stack** ([07-m13-plan.md](07-m13-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra/production/` imported by you with **20 imported, 0 changed** (7 APIs, AR + cleanup policies, the Autopilot cluster, 3 secrets + their IAM, IP, A record, 3 alert policies from the JSON files); state in `gs://aviv-517610-tfstate/production/`; plan empty; no GCP resource modified. Until M14, production is planned and applied locally by you.
-- ⬜ M14–M17 not started. Workload paused (image `8aa2ba4769c3`); certificate renewal from 2026-12-29 (expiry 2027-01-28); E2E token expires 2027-03-15.
+- ✅ **M13 Terraform production stack** ([07-m13-plan.md](07-m13-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra/production/` imported by you with **20 imported, 0 changed** (7 APIs, AR + cleanup policies, the Autopilot cluster, 3 secrets + their IAM, IP, A record, 3 alert policies from the JSON files); state in `gs://aviv-517610-tfstate/production/`; plan empty; no GCP resource modified.
+- 🟨 **M14 Terraform in CI** ([08-m14-plan.md](08-m14-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra.yml` plans production on PRs (required check `infra / plan`) and applies it on merge before the deploy; a guard refuses any delete, replace or forget; `drift.yml` reports weekly. `github-planner` proven on the PR (no changes, no missing role); the merge proves `github-terraform` and the no-op apply.
+- ⬜ M15–M17 not started. Workload paused (image `8aa2ba4769c3`); certificate renewal from 2026-12-29 (expiry 2027-01-28); E2E token expires 2027-03-15.
 
 ## Git and session workflow
 Unchanged from Phase 1: one branch and one PR per milestone (e.g. `avivops/m12-terraform-bootstrap`), one commit per subtask with tests passing, you merge, one new session per milestone, Step B (milestone plan) and Step C (subtask) approvals inside each milestone. Each milestone's Step B plan becomes `05-m11-plan.md`, `06-m12-plan.md`, … in this folder.

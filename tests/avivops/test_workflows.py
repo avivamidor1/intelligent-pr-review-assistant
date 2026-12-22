@@ -93,9 +93,15 @@ def test_ci_runs_on_pull_requests_and_can_be_called(ci: dict[str, Any]) -> None:
 def test_ci_needs_no_secrets_and_only_reads_the_repository(ci: dict[str, Any]) -> None:
     text = (WORKFLOWS_DIR / "ci.yml").read_text(encoding="utf-8")
     assert "secrets." not in text and "vars." not in text
-    assert "id-token" not in text
-    for job in ci["jobs"].values():
-        assert job["permissions"] == {"contents": "read"}
+    # Since M14 (08-m14-plan.md decision 3) the infra job alone may plan production, read-only,
+    # through infra.yml; every other CI job only reads the repository.
+    for name, job in ci["jobs"].items():
+        if name == "infra":
+            assert job["uses"] == "./.github/workflows/infra.yml"
+            assert job["with"] == {"mode": "plan"}
+            assert job["permissions"] == {"contents": "read", "id-token": "write"}
+        else:
+            assert job["permissions"] == {"contents": "read"}
     # Nothing that could make a paid call or reach the cloud.
     for word in ("ANTHROPIC_API_KEY", "JEV_API_KEY", "LANGFUSE_", "gcloud", "kubectl", "docker push"):
         assert word not in text
@@ -206,6 +212,9 @@ DEPLOY_PATHS = {
     "deploy/**",
     ".github/workflows/ci.yml",
     ".github/workflows/deploy.yml",
+    # M14 (08-m14-plan.md decision 2): the infrastructure (deploy/** already covers the alert JSON).
+    "infra/**",
+    ".github/workflows/infra.yml",
 }
 
 
@@ -233,23 +242,69 @@ def test_deploys_never_overlap_or_get_cancelled(deploy: dict[str, Any]) -> None:
 
 def test_ci_gates_the_deploy(deploy: dict[str, Any]) -> None:
     assert deploy["jobs"]["ci"]["uses"] == "./.github/workflows/ci.yml"
-    assert deploy["jobs"]["ci"]["permissions"] == {"contents": "read"}
-    assert deploy["jobs"]["deploy"]["needs"] == "ci"
+    # id-token only because ci.yml's infra job may request it (a nested job can't exceed its caller).
+    assert deploy["jobs"]["ci"]["permissions"] == {"contents": "read", "id-token": "write"}
+    assert deploy["jobs"]["deploy"]["needs"] == ["ci", "changes", "infra-apply"]
 
 
-# The only jobs that may request an OIDC token (the WIF condition admits deploy.yml and, since
-# M9.3, e2e.yml, on main in production).
-OIDC_JOBS = {("deploy.yml", "deploy"), ("e2e.yml", "state"), ("e2e.yml", "e2e"), ("e2e.yml", "restore")}
+def test_infrastructure_is_applied_before_the_deploy_and_a_failure_stops_it(deploy: dict[str, Any]) -> None:
+    # 08-m14-plan.md decision 8: changes → infra-apply (only if the infrastructure changed) → deploy.
+    changes = deploy["jobs"]["changes"]
+    assert changes["permissions"] == {"contents": "read"}
+    assert changes["outputs"] == {"infra": "${{ steps.infra.outputs.changed }}"}
+    step = _step(changes, "Infrastructure changed?")
+    assert step["env"]["BEFORE"] == "${{ github.event.before }}"
+    assert 'infra/changed.sh "$BEFORE" "$GITHUB_SHA"' in step["run"]
+    assert "*) exit 1" in step["run"]  # a git error fails, never reads as "no change"
+    assert '[ "$EVENT" = workflow_dispatch ]' in step["run"]  # a manual run re-applies main
+    apply = deploy["jobs"]["infra-apply"]
+    assert apply["uses"] == "./.github/workflows/infra.yml"
+    assert apply["with"] == {"mode": "apply"}
+    assert apply["needs"] == ["ci", "changes"]
+    assert apply["if"] == "needs.changes.outputs.infra == 'true'"
+    condition = " ".join(deploy["jobs"]["deploy"]["if"].split())
+    assert condition == (
+        "${{ !cancelled() && needs.ci.result == 'success' && needs.changes.result == 'success' "
+        "&& (needs.infra-apply.result == 'success' || needs.infra-apply.result == 'skipped') }}"
+    )
 
 
-def test_only_the_deploy_and_e2e_jobs_get_an_oidc_token_in_production() -> None:
-    for name, job_name in OIDC_JOBS:
+# The only jobs that may request an OIDC token. In production (the environment is part of the
+# WIF condition): deploy.yml and e2e.yml as github-deployer (M8.4, M9.3), infra.yml's apply as
+# github-terraform. Without an environment: infra.yml's plan as github-planner (any ref, read-only).
+OIDC_JOBS_IN_PRODUCTION = {
+    ("deploy.yml", "deploy"),
+    ("e2e.yml", "state"),
+    ("e2e.yml", "e2e"),
+    ("e2e.yml", "restore"),
+    ("infra.yml", "apply"),
+}
+OIDC_JOBS_WITHOUT_ENVIRONMENT = {("infra.yml", "plan")}
+# Jobs that call a reusable workflow whose job needs the token (they grant it, nothing else).
+OIDC_CALLERS = {
+    ("ci.yml", "infra"),
+    ("deploy.yml", "ci"),
+    ("deploy.yml", "infra-apply"),
+    ("drift.yml", "drift"),
+}
+
+
+def test_only_the_expected_jobs_get_an_oidc_token() -> None:
+    for name, job_name in OIDC_JOBS_IN_PRODUCTION | OIDC_JOBS_WITHOUT_ENVIRONMENT:
         job = WORKFLOWS[name]["jobs"][job_name]
-        assert job["environment"] == "production"  # the WIF condition requires it (M8.4)
         assert job["permissions"] == {"contents": "read", "id-token": "write"}
+        if (name, job_name) in OIDC_JOBS_IN_PRODUCTION:
+            assert job["environment"] == "production"
+        else:
+            assert "environment" not in job
+    for name, job_name in OIDC_CALLERS:
+        job = WORKFLOWS[name]["jobs"][job_name]
+        assert job["uses"].startswith("./.github/workflows/")
+        assert job["permissions"] == {"contents": "read", "id-token": "write"}
+    allowed = OIDC_JOBS_IN_PRODUCTION | OIDC_JOBS_WITHOUT_ENVIRONMENT | OIDC_CALLERS
     for name, workflow in WORKFLOWS.items():
         for job_name, other in workflow["jobs"].items():
-            if (name, job_name) not in OIDC_JOBS:
+            if (name, job_name) not in allowed:
                 assert "id-token" not in other.get("permissions", {}), f"{name}: {job_name}"
 
 
