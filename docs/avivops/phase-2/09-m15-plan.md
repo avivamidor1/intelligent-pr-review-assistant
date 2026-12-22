@@ -130,4 +130,7 @@ Any cluster command, `helm install` or `upgrade`, and the adoption (M16); change
 
 ## Implementation notes
 
-*(filled in per subtask)*
+### M15.1: the chart (me, 2026-12-22)
+- `deploy/helm/avivops/` (8 templates, `values.yaml`, `values.schema.json`) and `deploy/helm/values-production.yaml`, as decisions 1–4. The templates come from the manifests with their comments; only comments about `deploy.sh`, the bootstrap tag and the pause commands were rewritten. The chart README follows in M15.4.
+- Checked by hand, offline (`KUBECONFIG=/dev/null`): the live rendering equals `deploy/k8s/10`–`60` once parsed, except for the `keep` annotation; the paused one equals the live one without the Ingress and with 0 replicas; `helm lint --strict` is clean for both.
+- The schema also refuses `*` in `forwardedAllowIps` and an unknown log level. Nine bad inputs tried (no tag, `latest`, a numeric tag, `live` as a string, a numeric account ID, an unknown key, `*`, `TRACE`, no host): each fails to render. They become tests in M15.2.

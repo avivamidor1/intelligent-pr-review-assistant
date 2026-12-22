@@ -1,0 +1,30 @@
+# The declared state of production (docs/avivops/phase-2/02-architecture.md D21, D22). Public
+# repository: identifiers only, no secret values. Not deployed from here until M16; until then
+# deploy/k8s/ is what runs, and a test keeps the two equal.
+
+# The paused/live switch. Resuming for a demo or the certificate renewal is a PR setting true.
+live: false
+
+image:
+  repository: us-central1-docker.pkg.dev/aviv-517610/avivops/avivops
+  # tag: never here. The deploy passes the merge commit's first 12 hex characters (D23).
+
+logLevel: INFO
+
+projectId: aviv-517610
+host: api.avivops.com
+staticIpName: avivops-ip # infra/production/network.tf
+
+# Uvicorn's trusted proxies: the Google Front End ranges and avivops-ip's own address. Google
+# allocates that address, so a new IP means editing it here by hand (04 §6).
+forwardedAllowIps: "35.191.0.0/16,130.211.0.0/22,34.117.122.90"
+
+# Not secret. Keep the quotes: an unquoted number would be rendered as 2.44e+08.
+githubAppClientId: "Iv23linHMZIiCHxJJEho"
+allowedAccountIds: "244378688"
+
+# Names in Secret Manager (infra/production/secrets.tf), never values.
+secrets:
+  webhookSecret: github-webhook-secret
+  githubAppPrivateKey: github-app-private-key
+  anthropicApiKey: anthropic-api-key

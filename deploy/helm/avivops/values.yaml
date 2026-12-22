@@ -1,0 +1,16 @@
+# Safe defaults only. Everything specific to production is in ../values-production.yaml, and
+# image.tag is in neither: the deploy passes it. values.schema.json requires them all and
+# refuses unknown keys. No secret values anywhere, only Secret Manager names.
+
+# false: 0 pods, no Ingress (no load balancer). true: 1 pod and the Ingress (≈ $0.04/h).
+live: false
+
+logLevel: INFO
+
+# Reviews are I/O-bound (M6 decision 3). No CPU limit, so the pod can burst at startup.
+resources:
+  requests:
+    cpu: 250m
+    memory: 1Gi
+  limits:
+    memory: 1Gi
