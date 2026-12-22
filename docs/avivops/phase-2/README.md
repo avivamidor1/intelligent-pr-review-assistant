@@ -13,6 +13,7 @@
 | [06-m12-plan.md](06-m12-plan.md) | M12: the Terraform bootstrap decisions (WIF pools, state bucket, CI identities and roles), checked against the current docs; what was applied and verified |
 | [07-m13-plan.md](07-m13-plan.md) | M13: the Terraform production stack (20 imports, no resource changes): layout, the cluster draft-and-trim, guards, secrets, alert policies from JSON; what was imported and verified |
 | [08-m14-plan.md](08-m14-plan.md) | M14: Terraform in CI (`infra.yml` plan/apply, the delete/replace guard, `infra` PR check, apply on merge before the deploy, weekly drift); first use of `github-planner` and `github-terraform` |
+| [09-m15-plan.md](09-m15-plan.md) | M15: the Helm chart, offline: layout, values and their schema, the ported policy tests, the equivalence with `deploy/k8s/`, names shared with Terraform |
 
 ---
 
