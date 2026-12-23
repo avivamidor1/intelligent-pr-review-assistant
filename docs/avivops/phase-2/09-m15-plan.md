@@ -134,3 +134,10 @@ Any cluster command, `helm install` or `upgrade`, and the adoption (M16); change
 - `deploy/helm/avivops/` (8 templates, `values.yaml`, `values.schema.json`) and `deploy/helm/values-production.yaml`, as decisions 1–4. The templates come from the manifests with their comments; only comments about `deploy.sh`, the bootstrap tag and the pause commands were rewritten. The chart README follows in M15.4.
 - Checked by hand, offline (`KUBECONFIG=/dev/null`): the live rendering equals `deploy/k8s/10`–`60` once parsed, except for the `keep` annotation; the paused one equals the live one without the Ingress and with 0 replicas; `helm lint --strict` is clean for both.
 - The schema also refuses `*` in `forwardedAllowIps` and an unknown log level. Nine bad inputs tried (no tag, `latest`, a numeric tag, `live` as a string, a numeric account ID, an unknown key, `*`, `TRACE`, no host): each fails to render. They become tests in M15.2.
+
+### M15.2: chart tests and Helm in CI (me, 2026-12-23)
+- `tests/avivops/test_helm_chart.py` replaces `test_k8s_manifests.py`. Every policy runs on the live and the paused rendering (the two Ingress ones on live only), except the two that go with `deploy/k8s/`: the apply order, and the Namespace object, whose check returns in M15.3. The new tests are those of decision 6; the nine bad inputs of M15.1 are among them, each checked for its own schema error, so a failure for another reason doesn't count.
+- The tests run Helm without the shell's `HELM_*` variables and with `KUBECONFIG=/dev/null`. Without Helm on the `PATH` they fail, none is skipped.
+- `ci.yml`'s `lint-test` gets `azure/setup-helm` v5.1.0, pinned by SHA, with `version: v4.3.3` and `checksum-policy: required`. A workflow test ties that version to `HELM_VERSION` in the chart tests, which also check the local Helm. Dependabot updates the action, not the Helm version.
+- Mutation check in throwaway copies: 31 deliberate faults in the templates, values, schema, `ci.yml` and the version constant; all caught.
+- Until M15.3's equivalence test, no test covers the content of `deploy/k8s/`. Both land in the same PR.

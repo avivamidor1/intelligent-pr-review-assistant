@@ -36,6 +36,11 @@ jobs:
         with:
           version: "0.13.15" # same uv as the Dockerfile
           enable-cache: true
+      # For the chart tests, which fail without Helm (M15, 09-m15-plan.md decision 5).
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3 # same as HELM_VERSION in tests/avivops/test_helm_chart.py
+          checksum-policy: required
       - name: Install (locked, with the dev group)
         run: uv sync --frozen
       - name: Ruff

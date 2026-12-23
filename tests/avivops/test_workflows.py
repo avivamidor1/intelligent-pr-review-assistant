@@ -122,6 +122,18 @@ def test_ci_uses_the_dockerfiles_uv_version(ci: dict[str, Any]) -> None:
     assert len(setup_uv) == 1 and setup_uv[0]["with"]["version"] == docker_uv.group(1)
 
 
+def test_ci_installs_the_pinned_helm_before_the_tests(ci: dict[str, Any]) -> None:
+    # M15: the chart tests need Helm, in the version they check on the laptop too.
+    chart_tests = (ROOT / "tests" / "avivops" / "test_helm_chart.py").read_text(encoding="utf-8")
+    pinned = re.search(r'^HELM_VERSION = "(v\d+\.\d+\.\d+)"', chart_tests, re.MULTILINE)
+    assert pinned
+    steps = ci["jobs"]["lint-test"]["steps"]
+    (setup,) = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("azure/setup-helm@")]
+    assert steps[setup]["with"] == {"version": pinned.group(1), "checksum-policy": "required"}
+    (tests,) = [i for i, step in enumerate(steps) if step.get("run", "").startswith("uv run pytest")]
+    assert setup < tests
+
+
 def test_ci_builds_for_amd64_and_runs_the_smoke_test(ci: dict[str, Any]) -> None:
     runs = [step.get("run", "") for step in ci["jobs"]["image"]["steps"]]
     build = [run for run in runs if run.startswith("docker build")]
