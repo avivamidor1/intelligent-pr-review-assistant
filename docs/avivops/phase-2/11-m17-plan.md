@@ -22,7 +22,7 @@ Plans were run locally with `-lock=false` in throwaway copies. Nothing was appli
 | F3 | **R9 can't work as written.** Terraform ignores labels it doesn't declare: our secrets carry the live label `app=avivops`, which isn't in the code, and the plan is empty | R9 changes a declared field instead (decision 6) |
 | F4 | `allowedAccountIds: "0"` passes the schema and the 235 chart, workflow, script and infrastructure tests, but the service refuses to start with it | The R4 value (decision 4) |
 | F5 | R5 + R6 plan as *2 to change*, R7 as *1 to change*, all in place | As the matrix expects |
-| F6 | `github-terraform` holds `roles/container.clusterAdmin`, which includes `container.clusters.update` and `container.operations.get` | **It covers R7**; no bootstrap change |
+| F6 | `github-terraform` holds `roles/container.clusterAdmin`, which includes `container.clusters.update` and `container.operations.get` | **It covers R7**; no bootstrap change. *Corrected 2026-12-24 (M17.3): not enough while the cluster has a node pool; `roles/compute.viewer` added in bootstrap* |
 | F7 | Changing the cluster's location is refused, but the plan prints the control plane's address and CA certificate, and CI logs are public. Adding a `description` to the static IP is refused in the same way and prints only the public address | R8 uses the IP (decision 5) |
 | F8 | At `DEBUG` the service adds one line per GitHub call (method, path, status, duration). No diffs, PR text or tokens; other libraries' loggers aren't configured | R1 is safe in production |
 
@@ -168,3 +168,18 @@ Product changes; new IAM roles; a staging environment; `helm uninstall`; replaci
 - **R3 proven by PR B's merge** ([#38](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/38), `8c907e49bac4`, 2026-12-24): *app changed: yes* (`Dockerfile`, `pyproject.toml`), *infra changed: no*. [deploy 51653092771](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51653092771) passed and the cluster ran image `:8c907e49bac4` (before: `:ad1621300bb9`). [e2e 51653302967](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51653302967) passed on that image. Release revisions 8 (deploy), 9 (resume) and 10 (pause, `deployed`); workload paused as declared, no forwarding rules.
 - Dependabot closed #32 itself, 2½ minutes after the merge (*"up-to-date now"*), and deleted its branch. So it does work here; only the rebase request got no answer.
 - **For PR C:** the base is now `8c907e49bac4`, a successful run, and the release is at revision 10. After PR C's merge it must still be 10.
+
+### M17.3 — Infrastructure only (R5, R6, PR C)
+- **First attempt failed, nothing applied.** [#39](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/39) merged as `3cc42541f988` (2026-12-24). In [deploy 51658608020](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51658608020) the apply job stopped at its plan: *403, Required 'compute.instanceGroupManagers.list'*. Terraform needs it to read the cluster **while Autopilot has a node pool**: from the first pod until some hours after the last one (after a deploy and its E2E, the pools of 12-20 to 12-24 lived about 3 hours or more). M14's apply passed only because its node pool was created about a minute later. My finding F6 was wrong.
+- **Why it mattered beyond PR C:** while live there is always a node pool. After R4's failed deploy, PR H would have run `infra-apply` first (decision 3), failed there, and never deployed the good value.
+- **Fix** ([#40](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/40)): `roles/compute.viewer` for `github-terraform`, read-only, which `github-planner` already had. This departs from "no new IAM roles" (Out of scope); you approved it. You applied bootstrap from the green PR before its merge (1 to add; then *No changes*), and re-ran the failed jobs.
+- **Second attempt passed, with the node pool still there**, so the role was the cause. *Re-run failed jobs* keeps the first attempt's `changes` result.
+
+| Proof | Result |
+|---|---|
+| `changes` | base `8c907e49bac4` (*success*); *infra changed: yes*, *app changed: no* |
+| `infra-apply` | *0 added, 2 changed, 0 destroyed* |
+| R5 | `keep-most-recent`, `keepCount` 15 (before: `keep-10-most-recent`, 10). Renamed so the name doesn't depend on the number |
+| R6 | threshold 14400 s (before: 10800), **same policy ID**, still enabled with its one channel |
+| **Deploy skipped** | `deploy` skipped; release still at revision 10, image `8c907e49bac4`, paused |
+| **E2E skipped** | [e2e 51663701741](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51663701741): *nothing was deployed: no E2E*; `e2e` and `restore` skipped |
