@@ -172,3 +172,14 @@ Free up to the merge; the adoption starts no pod and no load balancer. The merge
 
 ## Out of scope
 Setting `live: true` and the change matrix (M17); the uv update; new IAM roles; anything in `infra/` except the base passed to `infra/changed.sh`.
+
+---
+
+## Implementation notes
+
+### M16.1: `workload.sh` on Helm (me, 2026-12-24)
+- `resume` and `pause` go through `helm upgrade --reuse-values --set live=…`; `declared` and `verify` are new; the stable-HTTPS wait is unchanged and shared by `resume` and `verify` (decision 5).
+- `pause` tries Helm first. If that fails it deletes the Ingress and scales to 0 with `kubectl`, and still exits 1. A dry run never falls back.
+- `declared` accepts only one top-level `live: true` or `live: false` (a comment may follow); `live: yes`, `"true"` or two lines are errors, before any cluster call.
+- Tests use a fake `helm`, and check that every flag used exists in the pinned Helm's `upgrade --help`. 26 deliberate faults, all caught; 1007 passed, `ruff check .` clean.
+- Tried live, reads only: `status`, `declared` and `verify` (paused, as declared). `resume` and `pause` need the release, so they are first run in the rehearsal (M16.2). Until the adoption, an emergency pause uses `main`'s version of the script.
