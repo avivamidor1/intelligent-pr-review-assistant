@@ -25,7 +25,7 @@ flowchart LR
 | M12 | Terraform bootstrap | ✅ 2026-12-20 | Yes: new bucket, 2 service accounts, WIF providers; existing pool/provider/deployer imported unchanged |
 | M13 | Terraform production stack (imports) | ✅ 2026-12-21 | Only Terraform state (imports); no resource changes |
 | M14 | Terraform in CI | ✅ 2026-12-22 | Workflows; the first CI apply is a no-op |
-| M15 | Helm chart (offline) | 🟨 PR open; done when merged | No |
+| M15 | Helm chart (offline) | ✅ 2026-12-24 | No |
 | M16 | Helm in CI | ⬜ | Yes: Helm adopts the workload; deploys go through Helm |
 | M17 | Representative changes, runbook, docs | ⬜ | Yes: the test matrix, each through a PR |
 
@@ -107,7 +107,7 @@ M15 can be developed in parallel with M12–M14 (it's offline), but it merges be
 - **Dependencies:** M11 (Helm installed).
 - **Acceptance:** `helm lint` clean; all ported policy tests pass on both renderings; equivalence test passes.
 - **Testing:** offline only.
-- **As built (2026-12-22/24, [09-m15-plan.md](09-m15-plan.md)):** subtasks regrouped (M15.1 chart; M15.2 policy tests and Helm in CI; M15.3 equivalence and cross-layer tests; M15.4 docs and PR; M15.5 the merge). Required values, including the image tag, come from `values.schema.json` instead of `required`. The live rendering equals `deploy/k8s/10`–`60` apart from the certificate's `keep` annotation (`helm template` adds no Helm labels). The checks run in `lint-test`, so no new required check. 54 deliberate faults, all caught; 983 passed, `ruff check .` clean. Nothing touched the cluster.
+- **As built (2026-12-22/24, [09-m15-plan.md](09-m15-plan.md)):** subtasks regrouped (M15.1 chart; M15.2 policy tests and Helm in CI; M15.3 equivalence and cross-layer tests; M15.4 docs and PR; M15.5 the merge). Required values, including the image tag, come from `values.schema.json` instead of `required`. The live rendering equals `deploy/k8s/10`–`60` apart from the certificate's `keep` annotation (`helm template` adds no Helm labels). The checks run in `lint-test`, so no new required check. 54 deliberate faults, all caught; 983 passed, `ruff check .` clean. Nothing touched the cluster. M15.5 (the merge): deploy (still `deploy.sh`) and E2E passed, workload paused.
 
 ## M16 — Helm in CI (adoption, `deploy.sh` removed)
 
