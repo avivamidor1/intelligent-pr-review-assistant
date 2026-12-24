@@ -201,3 +201,11 @@ A throwaway k3s v1.36.6 in Docker (the live cluster's Kubernetes version) with t
 
 - **Two corrections:** the Deployment's generation can't prove "nothing changed" (decision 2), and a failed live deploy means an outage until the rollback (03, R4). The commands themselves needed no change.
 - **Not covered by a local cluster:** Google IAM, the load balancer, Autopilot's changes to the pod, and the secrets volume.
+
+### M16.3: `deploy.yml` through Helm (me, 2026-12-24)
+- The deploy step is decision 1's command, followed by `deploy/workload.sh verify`; Helm is installed before the build. Job timeout 40 minutes.
+- New `deploy/changed.sh`. The `changes` job compares with the last successful `deploy.yml` run for both the infrastructure and the app, and the deploy runs only if the app or the chart changed (decision 7).
+- `changes` can't read as "no change" by accident: the tests run its script for real with a fake `gh`, including an API error and a git error, and both fail the job.
+- The query for the last successful run was tried against GitHub: it returns `58e4b46`, the running image. The rest is first proven by the M16 merge.
+- 31 deliberate faults, all caught; 1043 passed, `ruff check .` clean.
+- Until `e2e.yml` changes too (M16.4), an infrastructure-only merge would still start the E2E; both land in the same PR.

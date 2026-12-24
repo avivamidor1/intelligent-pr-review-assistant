@@ -10,11 +10,14 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
+import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from test_helm_chart import _helm
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS_DIR = ROOT / ".github" / "workflows"
@@ -129,9 +132,13 @@ def test_ci_installs_the_pinned_helm_before_the_tests(ci: dict[str, Any]) -> Non
     assert pinned
     steps = ci["jobs"]["lint-test"]["steps"]
     (setup,) = [i for i, step in enumerate(steps) if step.get("uses", "").startswith("azure/setup-helm@")]
-    assert steps[setup]["with"] == {"version": pinned.group(1), "checksum-policy": "required"}
     (tests,) = [i for i, step in enumerate(steps) if step.get("run", "").startswith("uv run pytest")]
     assert setup < tests
+    # Everywhere the same Helm as the one tested, from the same action.
+    everywhere = [s for w in WORKFLOWS.values() for s in _steps(w) if s.get("uses", "").startswith("azure/setup-helm@")]
+    assert len(everywhere) >= 2 and {s["uses"] for s in everywhere} == {steps[setup]["uses"]}
+    for step in everywhere:
+        assert step["with"] == {"version": pinned.group(1), "checksum-policy": "required"}
 
 
 def test_ci_builds_for_amd64_and_runs_the_smoke_test(ci: dict[str, Any]) -> None:
@@ -261,14 +268,14 @@ def test_ci_gates_the_deploy(deploy: dict[str, Any]) -> None:
 
 def test_infrastructure_is_applied_before_the_deploy_and_a_failure_stops_it(deploy: dict[str, Any]) -> None:
     # 08-m14-plan.md decision 8: changes → infra-apply (only if the infrastructure changed) → deploy.
+    # 10-m16-plan.md decision 7: the deploy only if the app or the chart changed.
     changes = deploy["jobs"]["changes"]
-    assert changes["permissions"] == {"contents": "read"}
-    assert changes["outputs"] == {"infra": "${{ steps.infra.outputs.changed }}"}
-    step = _step(changes, "Infrastructure changed?")
-    assert step["env"]["BEFORE"] == "${{ github.event.before }}"
-    assert 'infra/changed.sh "$BEFORE" "$GITHUB_SHA"' in step["run"]
-    assert "*) exit 1" in step["run"]  # a git error fails, never reads as "no change"
-    assert '[ "$EVENT" = workflow_dispatch ]' in step["run"]  # a manual run re-applies main
+    assert changes["permissions"] == {"contents": "read", "actions": "read"}
+    assert changes["outputs"] == {
+        "infra": "${{ steps.compare.outputs.infra }}",
+        "app": "${{ steps.compare.outputs.app }}",
+    }
+    assert _step(changes, "actions/checkout@")["with"]["fetch-depth"] == 0
     apply = deploy["jobs"]["infra-apply"]
     assert apply["uses"] == "./.github/workflows/infra.yml"
     assert apply["with"] == {"mode": "apply"}
@@ -277,8 +284,67 @@ def test_infrastructure_is_applied_before_the_deploy_and_a_failure_stops_it(depl
     condition = " ".join(deploy["jobs"]["deploy"]["if"].split())
     assert condition == (
         "${{ !cancelled() && needs.ci.result == 'success' && needs.changes.result == 'success' "
+        "&& needs.changes.outputs.app == 'true' "
         "&& (needs.infra-apply.result == 'success' || needs.infra-apply.result == 'skipped') }}"
     )
+
+
+def _compare(deploy: dict[str, Any], tmp_path: Path, event: str, **answers: str) -> tuple[int, str, list[str]]:
+    """Run the comparison step for real, with a fake `gh` and fake changed.sh scripts."""
+    fake = '#!/usr/bin/env bash\necho "{0} $*" >>"$LOG"\n{1}\n'
+    for name, body in (
+        ("bin/gh", 'printf "%s" "${BASE-}"; exit "${GH_RC:-0}"'),
+        ("infra/changed.sh", 'exit "${INFRA_RC:-0}"'),
+        ("deploy/changed.sh", 'exit "${APP_RC:-0}"'),
+    ):
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(fake.format(name, body))
+        path.chmod(0o755)
+    (tmp_path / "log").write_text("")
+    (tmp_path / "out").write_text("")
+    env = {
+        "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}",
+        "LOG": str(tmp_path / "log"),
+        "GITHUB_OUTPUT": str(tmp_path / "out"),
+        "GITHUB_REPOSITORY": "o/r",
+        "GITHUB_SHA": "headsha",
+        "EVENT": event,
+        **answers,
+    }
+    script = _step(deploy["jobs"]["changes"], "What changed")["run"]
+    done = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=30)
+    return done.returncode, (tmp_path / "out").read_text(), (tmp_path / "log").read_text().splitlines()
+
+
+@pytest.mark.parametrize(
+    ("infra_rc", "app_rc", "expected"),
+    [("0", "1", "infra=true\napp=false\n"), ("1", "0", "infra=false\napp=true\n"), ("1", "1", "infra=false\napp=false\n")],
+)
+def test_changes_compare_with_the_last_successful_run(
+    deploy: dict[str, Any], tmp_path: Path, infra_rc: str, app_rc: str, expected: str
+) -> None:
+    code, out, calls = _compare(deploy, tmp_path, "push", BASE="basesha", INFRA_RC=infra_rc, APP_RC=app_rc)
+    assert (code, out) == (0, expected)
+    assert "repos/o/r/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=1" in calls[0]
+    assert calls[1:] == ["infra/changed.sh basesha headsha", "deploy/changed.sh basesha headsha"]
+
+
+def test_without_an_earlier_run_the_base_is_empty(deploy: dict[str, Any], tmp_path: Path) -> None:
+    _, _, calls = _compare(deploy, tmp_path, "push", BASE="")
+    assert calls[1:] == ["infra/changed.sh  headsha", "deploy/changed.sh  headsha"]  # "" → both say "changed"
+
+
+@pytest.mark.parametrize("broken", [{"GH_RC": "1"}, {"INFRA_RC": "2"}, {"APP_RC": "2"}])
+def test_an_error_while_comparing_fails_and_never_reads_as_no_change(
+    deploy: dict[str, Any], tmp_path: Path, broken: dict[str, str]
+) -> None:
+    code, out, _ = _compare(deploy, tmp_path, "push", BASE="basesha", **broken)
+    assert code != 0 and out == ""
+
+
+def test_a_manual_run_applies_and_deploys_everything(deploy: dict[str, Any], tmp_path: Path) -> None:
+    assert _compare(deploy, tmp_path, "workflow_dispatch") == (0, "infra=true\napp=true\n", [])
 
 
 # The only jobs that may request an OIDC token. In production (the environment is part of the
@@ -339,9 +405,10 @@ def test_the_image_is_ours_and_tagged_with_the_commit(deploy: dict[str, Any]) ->
     manifest = yaml.safe_load((ROOT / "deploy" / "k8s" / "30-deployment.yaml").read_text(encoding="utf-8"))
     bootstrap = manifest["spec"]["template"]["spec"]["containers"][0]["image"]
     assert deploy["env"]["IMAGE_REPO"] == bootstrap.rpartition(":")[0]
-    assert _step(deploy["jobs"]["deploy"], "Image name")["run"] == (
-        'echo "ref=${IMAGE_REPO}:${GITHUB_SHA::12}" >>"$GITHUB_OUTPUT"'
-    )
+    assert _step(deploy["jobs"]["deploy"], "Image name")["run"].splitlines() == [
+        'echo "tag=${GITHUB_SHA::12}" >>"$GITHUB_OUTPUT"',
+        'echo "ref=${IMAGE_REPO}:${GITHUB_SHA::12}" >>"$GITHUB_OUTPUT"',
+    ]
 
 
 def test_the_token_reaches_docker_login_through_stdin_only(deploy: dict[str, Any]) -> None:
@@ -354,11 +421,29 @@ def test_build_smoke_push_then_deploy_in_that_order(deploy: dict[str, Any]) -> N
     runs = [s.get("run", "") for s in deploy["jobs"]["deploy"]["steps"]]
     order = [
         next(i for i, r in enumerate(runs) if r.startswith(prefix))
-        for prefix in ("docker build --platform linux/amd64", "deploy/smoke-test.sh", "docker push", "deploy/deploy.sh")
+        for prefix in ("docker build --platform linux/amd64", "deploy/smoke-test.sh", "docker push", "helm upgrade", "deploy/workload.sh")
     ]
     assert order == sorted(order)
-    assert runs[order[-1]] == 'deploy/deploy.sh "$IMAGE"'  # never --dry-run, never kubectl apply directly
-    assert not any("kubectl" in r for r in runs)
+    assert order[-1] == len(runs) - 1 and runs[-1] == "deploy/workload.sh verify"
+    assert not any("kubectl" in r or "deploy.sh" in r for r in runs)
+
+
+def test_the_deploy_applies_exactly_what_git_declares(deploy: dict[str, Any]) -> None:
+    # 10-m16-plan.md decision 1. The whole command, so no flag is lost or added unnoticed.
+    step = _step(deploy["jobs"]["deploy"], "Deploy the state declared in Git")
+    assert step["env"] == {"TAG": "${{ steps.image.outputs.tag }}"}
+    command = shlex.split(step["run"].replace("\\\n", ""))
+    assert command == [
+        *("helm", "upgrade", "--install", "avivops", "deploy/helm/avivops", "-n", "avivops", "--create-namespace"),
+        *("-f", "deploy/helm/values-production.yaml", "--reset-values", "--set-string", "image.tag=$TAG"),
+        *("--force-conflicts", "--rollback-on-failure", "--wait", "--timeout", "5m", "--description", "deploy $TAG"),
+    ]
+    known = set(re.findall(r"--[a-z][a-z-]+", _helm("upgrade", "--help").stdout))
+    assert {flag for flag in command if flag.startswith("--")} <= known
+
+
+def test_the_deploy_job_has_room_for_a_rollback_and_the_https_wait(deploy: dict[str, Any]) -> None:
+    assert deploy["jobs"]["deploy"]["timeout-minutes"] >= 5 + 5 + 15 + 5
 
 
 def test_gke_credentials_target_our_cluster(deploy: dict[str, Any]) -> None:

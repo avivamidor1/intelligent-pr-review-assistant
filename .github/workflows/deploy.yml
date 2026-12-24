@@ -1,12 +1,14 @@
-# Deploy (M8.5, docs/avivops/phase-1/12-m8-plan.md decisions 2–5, 7, 10): on a merge to main
-# that can change the image or the manifests, run CI, then build, smoke-test and push
-# <image>:<12-hex SHA>, and deploy it with deploy/deploy.sh, which keeps the paused or live
-# state. Google access through Workload Identity Federation (no key); the provider only admits
-# this workflow on main in the production environment (M8.4).
-# Since M14 (docs/avivops/phase-2/08-m14-plan.md decision 8): changes → infra-apply → deploy.
-# If the merge changed the infrastructure (infra/changed.sh), infra.yml applies production as
-# github-terraform first (no delete, replace or forget); a failed apply stops the deploy. The
-# deploy itself still runs on every run, as before (app-change gating: M16).
+# Deploy (M8.5; through Helm since M16, docs/avivops/phase-2/10-m16-plan.md decisions 1, 7): on a
+# merge to main, run CI, then build, smoke-test and push <image>:<12-hex SHA>, and upgrade the
+# Helm release `avivops` to it with deploy/helm/values-production.yaml. Whether the workload is
+# paused or live is what that file says (D22), not what the cluster was.
+# Google access through Workload Identity Federation (no key); the provider only admits this
+# workflow on main in the production environment (M8.4).
+# changes → infra-apply → deploy (M14, 08-m14-plan.md decision 8): if the infrastructure changed
+# (infra/changed.sh), infra.yml applies production as github-terraform first (no delete, replace
+# or forget); a failed apply stops the deploy. The deploy runs only if the app or the chart
+# changed (deploy/changed.sh). Both compare with the last successful run, so what a failed or
+# replaced run left undone is picked up by the next one.
 name: deploy
 
 on:
@@ -59,28 +61,38 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read # the last successful run of this workflow
     outputs:
-      infra: ${{ steps.infra.outputs.changed }}
+      infra: ${{ steps.compare.outputs.infra }}
+      app: ${{ steps.compare.outputs.app }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0 # the push's `before`, for infra/changed.sh
-      - name: Infrastructure changed?
-        id: infra
+          fetch-depth: 0 # the last deployed commit, for the two changed.sh
+      - name: What changed since the last successful run?
+        id: compare
         env:
           EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$EVENT" = workflow_dispatch ]; then
-              echo "manual run: infra changed: yes (re-applies main)"
-              changed=true
+              echo "manual run: re-applies and redeploys main"
+              infra=true
+              app=true
           else
+              # No earlier run: an empty base, which counts as changed. An API error fails here.
+              base=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=1" --jq '.workflow_runs[0].head_sha // ""')
+              echo "last successful run: ${base:-none}"
               rc=0
-              infra/changed.sh "$BEFORE" "$GITHUB_SHA" || rc=$?
-              case $rc in 0) changed=true ;; 1) changed=false ;; *) exit 1 ;; esac
+              infra/changed.sh "$base" "$GITHUB_SHA" || rc=$?
+              case $rc in 0) infra=true ;; 1) infra=false ;; *) exit 1 ;; esac
+              rc=0
+              deploy/changed.sh "$base" "$GITHUB_SHA" || rc=$?
+              case $rc in 0) app=true ;; 1) app=false ;; *) exit 1 ;; esac
           fi
-          echo "changed=$changed" >>"$GITHUB_OUTPUT"
+          echo "infra=$infra" >>"$GITHUB_OUTPUT"
+          echo "app=$app" >>"$GITHUB_OUTPUT"
 
   infra-apply:
     name: infra-apply
@@ -96,13 +108,15 @@ jobs:
   deploy:
     name: deploy
     needs: [ci, changes, infra-apply]
-    # After the infrastructure was applied, or wasn't needed. `changes` must have succeeded too:
-    # if it failed, infra-apply is skipped and would otherwise let the deploy through.
+    # Only if the app or the chart changed, and after the infrastructure was applied or wasn't
+    # needed. `changes` must have succeeded too: if it failed, infra-apply is skipped.
     if: >-
       ${{ !cancelled() && needs.ci.result == 'success' && needs.changes.result == 'success'
+      && needs.changes.outputs.app == 'true'
       && (needs.infra-apply.result == 'success' || needs.infra-apply.result == 'skipped') }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Build + Helm (≤ 5 min, and as much again for a rollback) + the stable-HTTPS wait (≤ 15 min).
+    timeout-minutes: 40
     environment: production
     permissions:
       contents: read
@@ -114,7 +128,15 @@ jobs:
 
       - name: Image name
         id: image
-        run: echo "ref=${IMAGE_REPO}:${GITHUB_SHA::12}" >>"$GITHUB_OUTPUT"
+        run: |
+          echo "tag=${GITHUB_SHA::12}" >>"$GITHUB_OUTPUT"
+          echo "ref=${IMAGE_REPO}:${GITHUB_SHA::12}" >>"$GITHUB_OUTPUT"
+
+      # Before anything is built or pushed: without Helm there is no deploy.
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3 # same as HELM_VERSION in tests/avivops/test_helm_chart.py
+          checksum-policy: required
 
       - name: Authenticate to Google Cloud (WIF through the deploy service account)
         id: auth
@@ -152,7 +174,16 @@ jobs:
           location: ${{ env.REGION }}
           project_id: ${{ env.PROJECT_ID }}
 
-      - name: Deploy (keeps the paused or live state)
+      # --set-string: an all-digit tag must stay a string. --reset-values, --force-conflicts: only
+      # Git counts, not the last release or a manual change. Never run by hand for the first
+      # install over existing objects: a failure would uninstall them (10-m16-plan.md F6).
+      - name: Deploy the state declared in Git (Helm)
         env:
-          IMAGE: ${{ steps.image.outputs.ref }}
-        run: deploy/deploy.sh "$IMAGE"
+          TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          helm upgrade --install avivops deploy/helm/avivops -n avivops --create-namespace \
+              -f deploy/helm/values-production.yaml --reset-values --set-string "image.tag=$TAG" \
+              --force-conflicts --rollback-on-failure --wait --timeout 5m --description "deploy $TAG"
+
+      - name: Verify (paused or live, as declared)
+        run: deploy/workload.sh verify
