@@ -31,7 +31,7 @@ A new or edited **log-based** policy (`avivops-error-logged`) took more than 3 m
 |---|---|---|
 | **`avivops-error-logged`** (ERROR) | The service logged ERROR or above. At most one email per 30 min; the alert closes after 1 day | 1. [Logs: errors](#reading-logs) around the alert time. 2. Find the `review job finished` line with `outcome` = `fatal`, `github_error` or `timeout`, and its `repo`, `pr`, `job_id`. 3. Match it in [Common failures](#common-failures). The PR shows the failure notice; a new push or a redelivery retries the commit. An entry with `"drill": true` is a fire drill, not a failure |
 | **`avivops-container-restarts`** (ERROR) | The container restarted within 15 min. A deploy replaces the pod and doesn't count | `kubectl -n avivops get pods` and `kubectl -n avivops describe pod <pod>` (`Last State`, `Reason`); `kubectl -n avivops logs <pod> --previous`. Exit code 3 at start = missing or invalid configuration (fail fast); `OOMKilled` = memory. If a deploy caused it, [roll back](#rollback) |
-| **`avivops-left-running`** (WARNING) | The pod has been up for more than 3 h, so the LB is up too (≈ $0.6/day) | `deploy/workload.sh status`. If live isn't intended (a forgotten pause, or a red `restore` job in `e2e`): `deploy/workload.sh pause`. During an intended live window (certificate renewal, a demo), ignore it; it closes once paused |
+| **`avivops-left-running`** (WARNING) | The pod has been up for more than 4 h, so the LB is up too (≈ $0.6/day) | `deploy/workload.sh status`. If live isn't intended (a forgotten pause, or a red `restore` job in `e2e`): `deploy/workload.sh pause`. During an intended live window (certificate renewal, a demo), ignore it; it closes once paused |
 
 The alert definitions are files: change the file, run `uv run pytest tests/avivops/test_monitoring_policies.py`, open a PR: Terraform shows the plan there and applies it on the merge (since M14). IDs are in [14-m10-plan.md](14-m10-plan.md) (M10.3).
 
@@ -119,7 +119,7 @@ GitHub App settings → *Advanced → Recent Deliveries* → pick the delivery �
 
 The Google-managed certificate (expires **2027-01-28**) lasts 45 days. Google starts renewing those [about 15 days before expiry](https://docs.cloud.google.com/load-balancing/docs/ssl-certificates/google-managed-certs), **only while the LB is up**.
 1. From about 2027-01-13: a PR with `live: true` (not `workload.sh resume`: the next deploy would pause it again).
-2. Leave it up for a few hours (≈ $0.04/h; `avivops-left-running` will email after 3 h, expected), checking `gcloud compute ssl-certificates list` for a later `EXPIRE_TIME`.
+2. Leave it up for a few hours (≈ $0.04/h; `avivops-left-running` will email after 4 h, expected), checking `gcloud compute ssl-certificates list` for a later `EXPIRE_TIME`.
 3. Renewed → a PR with `live: false`. Not yet → leave it up longer, or pause and try again another day.
 4. Good moment for Phase 2's live tests (M17).
 

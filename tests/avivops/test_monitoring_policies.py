@@ -4,7 +4,7 @@ docs/avivops/phase-1/14-m10-plan.md, decisions 1-2: three policies, created by h
 files (the notification channel is added at creation, so it's never committed):
 - avivops-error-logged: a log-match alert on any ERROR from the avivops container, rate-limited;
 - avivops-container-restarts: the container's restart count rises within 15 minutes;
-- avivops-left-running: the container has been up for more than 3 hours (the LB is up too).
+- avivops-left-running: the container has been up for more than 4 hours (the LB is up too).
 Each is scoped to cluster, namespace and container `avivops`, and closes when the pod is gone.
 """
 
@@ -100,7 +100,7 @@ def test_error_logged_is_a_rate_limited_log_match_on_error() -> None:
     ("name", "metric", "aligner", "threshold", "period"),
     [
         ("avivops-container-restarts", "kubernetes.io/container/restart_count", "ALIGN_DELTA", 0, 900),
-        ("avivops-left-running", "kubernetes.io/container/uptime", "ALIGN_MAX", 3 * 3600, 300),
+        ("avivops-left-running", "kubernetes.io/container/uptime", "ALIGN_MAX", 4 * 3600, 300),
     ],
 )
 def test_metric_policies(name: str, metric: str, aligner: str, threshold: int, period: int) -> None:
