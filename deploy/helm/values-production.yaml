@@ -9,7 +9,8 @@ image:
   repository: us-central1-docker.pkg.dev/aviv-517610/avivops/avivops
   # tag: never here. The deploy passes the merge commit's first 12 hex characters (D23).
 
-logLevel: INFO
+# DEBUG only for M17 (R1): one more line per GitHub call, metadata only. Back to INFO with R2.
+logLevel: DEBUG
 
 projectId: aviv-517610
 host: api.avivops.com
