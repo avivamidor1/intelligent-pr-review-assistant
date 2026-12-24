@@ -44,7 +44,7 @@ Imported in M13.5 (20 imported, 0 changed); nothing was created. One file per ar
 | File | Resources | Guards |
 |---|---|---|
 | `apis.tf` | the 7 APIs the resources use | `disable_on_destroy = false` |
-| `registry.tf` | Artifact Registry `avivops` and its two cleanup policies (keep the 10 newest; delete older than 30 days) | `prevent_destroy` |
+| `registry.tf` | Artifact Registry `avivops` and its two cleanup policies (keep the 15 newest; delete older than 30 days) | `prevent_destroy` |
 | `cluster.tf` | the Autopilot cluster `avivops`: only Autopilot, network, `REGULAR`, the Secret Manager add-on are declared; everything else is GKE's | `deletion_protection = true`, `prevent_destroy` |
 | `secrets.tf` | the 3 secret **objects** and `secretAccessor` for the pod's KSA principal; **no values** (no versions) | `prevent_destroy` on the secrets |
 | `network.tf` | `avivops-ip`, the `api` A record; the zone `avivops-com` is only read | `prevent_destroy` |

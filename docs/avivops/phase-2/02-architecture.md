@@ -174,7 +174,7 @@ tests/avivops/          test_k8s_manifests.py → test_helm_chart.py (rendered c
 | Drift (console edit) | Next plan shows it | The next apply reverts it; the weekly drift plan (Q1) reports it early |
 | `helm upgrade` fails (rollout not Ready while live) | `--rollback-on-failure` restores the previous revision; workflow red. Down until then (`Recreate`) | Fix forward or revert PR |
 | Helm release stuck `pending-upgrade` (job killed) | Next upgrade refuses | `helm rollback avivops <last good>` (runbook) |
-| E2E restore fails | LB may stay up (≈ $0.6/day); `avivops-left-running` fires after 3 h | `deploy/workload.sh pause` (now through Helm) |
+| E2E restore fails | LB may stay up (≈ $0.6/day); `avivops-left-running` fires after 4 h | `deploy/workload.sh pause` (now through Helm) |
 | Cluster deleted outside Terraform | The next plan shows it missing and creates it (`prevent_destroy` only blocks destroying); the next deploy reinstalls the release with `--create-namespace` | Runbook "rebuild"; secrets, IP, DNS and images survive outside the cluster |
 
 ## 7. Testing strategy (additions)

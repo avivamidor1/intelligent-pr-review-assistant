@@ -82,7 +82,7 @@ deploy/workload.sh pause
 | One review (Anthropic) | ≈ $0.01 for a small docs PR; ≈ $0.19 for the sample complex PR |
 | GKE cluster fee | covered by the GKE free tier (one Autopilot cluster) |
 
-A ₪70/month GCP budget alerts by email; three Cloud Monitoring alerts email on a service error, a container restart, or the workload being left live for more than 3 hours ([`deploy/monitoring/`](deploy/monitoring/)).
+A ₪70/month GCP budget alerts by email; three Cloud Monitoring alerts email on a service error, a container restart, or the workload being left live for more than 4 hours ([`deploy/monitoring/`](deploy/monitoring/)).
 
 ## Security and data
 - **Data processors:** GitHub, Google Cloud and Anthropic. PR content (titles, descriptions, patches, the context file) goes to Anthropic for the review; nothing else leaves the pod. Jev and Langfuse are off in production.
