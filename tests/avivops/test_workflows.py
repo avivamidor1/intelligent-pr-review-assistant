@@ -177,6 +177,16 @@ def test_no_pipe_into_an_early_exit_reader_under_pipefail(script: str) -> None:
             assert "|| true" in code, f"{script}:{number}: read into a variable first: {line.strip()}"
 
 
+def test_nothing_applies_manifests_outside_helm() -> None:
+    # M16's acceptance: Helm is the only way objects are changed (10-m16-plan.md).
+    scripts = list((ROOT / "deploy").glob("*.sh"))
+    assert scripts
+    for path in [*scripts, *WORKFLOWS_DIR.glob("*.yml")]:
+        code = "\n".join(line.split("#", 1)[0] for line in path.read_text(encoding="utf-8").splitlines())
+        assert not re.search(r"kubectl\b.*\b(apply|create|replace|set image)\b", code), path.name
+        assert "helm uninstall" not in code and "--take-ownership" not in code, path.name
+
+
 def test_the_early_exit_pattern_catches_the_m97_line() -> None:
     m97 = 'docker logs "$name" 2>&1 | grep -q \'"worker queue stopped"\' || fail "no line"'
     assert EARLY_EXIT_READER.search(m97)
@@ -425,7 +435,7 @@ def test_build_smoke_push_then_deploy_in_that_order(deploy: dict[str, Any]) -> N
     ]
     assert order == sorted(order)
     assert order[-1] == len(runs) - 1 and runs[-1] == "deploy/workload.sh verify"
-    assert not any("kubectl" in r or "deploy.sh" in r for r in runs)
+    assert not any("kubectl" in r for r in runs)
 
 
 def test_the_deploy_applies_exactly_what_git_declares(deploy: dict[str, Any]) -> None:
@@ -604,7 +614,7 @@ def test_the_e2e_job_resumes_only_from_paused_then_runs_the_runner(e2e: dict[str
     assert job["needs"] == "state"
     resume = _step(job, "Resume")
     assert resume["if"] == "needs.state.outputs.state == 'paused'"
-    assert resume["run"] == "deploy/workload.sh resume"  # never --dry-run, never deploy.sh
+    assert resume["run"] == "deploy/workload.sh resume"  # never --dry-run
     runs = _runs(job)
     assert "uv sync --frozen --no-dev" in runs
     assert runs.index("deploy/workload.sh resume") < runs.index("uv run --no-sync python tests/e2e/run_e2e.py")

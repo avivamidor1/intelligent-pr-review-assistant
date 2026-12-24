@@ -1,6 +1,6 @@
-# The declared state of production (docs/avivops/phase-2/02-architecture.md D21, D22). Public
-# repository: identifiers only, no secret values. Not deployed from here until M16; until then
-# deploy/k8s/ is what runs, and a test keeps the two equal.
+# The declared state of production (docs/avivops/phase-2/02-architecture.md D21, D22), applied by
+# deploy.yml on every merge that changes the app or the chart. Public repository: identifiers
+# only, no secret values.
 
 # The paused/live switch. Resuming for a demo or the certificate renewal is a PR setting true.
 live: false

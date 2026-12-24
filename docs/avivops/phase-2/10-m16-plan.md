@@ -216,3 +216,10 @@ A throwaway k3s v1.36.6 in Docker (the live cluster's Kubernetes version) with t
 - Helm is installed before the resume. In `restore` a failed Helm download isn't fatal: `workload.sh pause` then falls back to `kubectl` and the job is red.
 - `test_workflows.py` now reads the image repository and the App client ID from `values-production.yaml` (planned for M16.5).
 - 19 deliberate faults, all caught; 1056 passed, `ruff check .` clean. The workflow first runs after the M16 merge.
+
+### M16.5: the old path removed (me, 2026-12-24)
+- Gone: `deploy/deploy.sh`, `deploy/k8s/` and their two test files (20 tests, each covered elsewhere or obsolete as decision 10 lists). The equivalence test passed until the last commit before its removal.
+- `test_workload_script.py`'s use of `60-ingress.yaml` already went in M16.1, the two reads in `test_workflows.py` in M16.4.
+- New test: no script or workflow applies, creates or replaces objects with `kubectl`, or contains `helm uninstall` or `--take-ownership`.
+- The operations part of `deploy/k8s/README.md` is now in the chart README, rewritten for Helm, with two new sections: rolling back and repairing a stuck release.
+- 1036 passed, `ruff check .` clean. The main README and the runbook still name the old files until M16.6.

@@ -1,6 +1,6 @@
 """AvivOps M15.2: policy checks on the rendered Helm chart in deploy/helm/. Offline.
 
-The policies of M6.4 and M7.3 (formerly on deploy/k8s/), now on `helm template` output, for
+The policies of M6.4 and M7.3 (formerly on plain manifests), now on `helm template` output, for
 `live: true` and `live: false` (docs/avivops/phase-2/09-m15-plan.md decisions 3-6).
 
 docs/avivops/phase-1/10-m6-plan.md ("The manifests") and architecture D3, D7, D9, D13, §7:
