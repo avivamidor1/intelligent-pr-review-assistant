@@ -64,6 +64,7 @@ resource "google_service_account_iam_member" "github_terraform_wif" {
 resource "google_project_iam_member" "github_terraform" {
   for_each = toset([
     "roles/compute.publicIpAdmin",          # the static IP
+    "roles/compute.viewer",                 # read-only: the cluster's node pools, while there are any (M17.3)
     "roles/container.clusterAdmin",         # the cluster; no Kubernetes objects
     "roles/dns.admin",                      # the A record (the zone is only read)
     "roles/monitoring.alertPolicyEditor",   # the alert policies; not the channel
@@ -123,7 +124,7 @@ resource "google_service_account_iam_member" "github_planner_wif" {
 resource "google_project_iam_member" "github_planner" {
   for_each = toset([
     "roles/artifactregistry.reader",         # the repository
-    "roles/compute.viewer",                  # the static IP
+    "roles/compute.viewer",                  # the static IP and the cluster's node pools
     "roles/container.clusterViewer",         # the cluster's metadata only
     "roles/dns.reader",                      # the zone and the A record
     "roles/monitoring.alertPolicyViewer",    # the alert policies; not the channel

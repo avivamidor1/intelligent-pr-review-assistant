@@ -14,7 +14,7 @@ Pinned: Terraform **1.17.3** (`required_version`), `hashicorp/google` **8.12.0**
 | Identity | WIF pool / provider (one provider per pool) | Admitted tokens | Roles |
 |---|---|---|---|
 | `github-deployer` (Phase 1, imported unchanged) | `github` / `github-actions` | repository ID, `main`, environment `production`, `deploy.yml` or `e2e.yml` | `container.developer`; AR `writer` on the `avivops` repository |
-| `github-terraform` | `github-terraform` / `github-terraform` | repository ID, `main`, environment `production`, `job_workflow_ref` = `infra.yml@refs/heads/main` | `serviceusage.serviceUsageAdmin`, `container.clusterAdmin`, `compute.publicIpAdmin`, `monitoring.alertPolicyEditor`, `dns.admin`, custom `avivopsSecretObjectAdmin` (secrets and their IAM, **no secret values**); AR `admin` on the `avivops` repository only; `objectAdmin` on the state bucket |
+| `github-terraform` | `github-terraform` / `github-terraform` | repository ID, `main`, environment `production`, `job_workflow_ref` = `infra.yml@refs/heads/main` | `serviceusage.serviceUsageAdmin`, `container.clusterAdmin`, `compute.publicIpAdmin`, `compute.viewer`, `monitoring.alertPolicyEditor`, `dns.admin`, custom `avivopsSecretObjectAdmin` (secrets and their IAM, **no secret values**); AR `admin` on the `avivops` repository only; `objectAdmin` on the state bucket |
 | `github-planner` | `github-planner` / `github-planner` | repository ID, `job_workflow_ref` = `infra.yml@…` (any ref) | read-only: `serviceusage.serviceUsageViewer`, `artifactregistry.reader`, `container.clusterViewer`, `secretmanager.viewer`, `compute.viewer`, `dns.reader`, `monitoring.alertPolicyViewer`; `objectViewer` on the state bucket |
 
 Rules (enforced by the policy tests): non-authoritative `_iam_member` only (no `_iam_policy`/`_iam_binding`); no service-account keys; no secret versions; `prevent_destroy` on the bucket, pools, providers, service accounts and the custom role; each service account trusts only its own pool; no basic role for the planner; no email address anywhere in `infra/`.
@@ -29,7 +29,7 @@ Rules (enforced by the policy tests): non-authoritative `_iam_member` only (no `
    terraform plan -out=bootstrap.tfplan
    ```
    Review it: any `destroy` or `replace` stops you.
-3. After the merge, from `main`: `terraform apply bootstrap.tfplan` (re-plan first if `main` moved), then `terraform plan` → *No changes*.
+3. After the merge, from `main`: `terraform apply bootstrap.tfplan` (re-plan first if `main` moved), then `terraform plan` → *No changes*. **Exception:** if CI is failing because a role is missing, apply it from the reviewed, green PR *before* merging, then re-run the failed jobs; merged first, that merge's own apply fails too.
 
 Credentials: Application Default Credentials (`gcloud auth application-default login`; quota project `aviv-517610`). State is locked in GCS during plan/apply. Never commit `*.tfstate*`, `*.tfplan` or `.terraform/` (ignored).
 
