@@ -198,3 +198,18 @@ Product changes; new IAM roles; a staging environment; `helm uninstall`; replaci
 - Baseline: the last production plan (deploy 51664155511, after #40) said *No changes*. On 2026-12-24 at 22:00 UTC you changed the *Description* of the Artifact Registry repository `avivops` in the console, to *Changed by hand (R9)*.
 - [drift 51674593796](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51674593796), started by hand: **red** at *Drift verdict* (*production differs from main*). It names only `google_artifact_registry_repository.avivops`, *1 to change*: the description, back to `AvivOps service images`. It applied nothing: the edited text is still live.
 - **Still open:** PR E's merge must put the description back, and a *drift* run after it must be green. The weekly schedule itself wasn't used here (your choice: by hand instead of Sunday/Monday); its first scheduled run after this is Monday 2026-12-28, 06:17 UTC.
+
+### M17.5 — Infrastructure and app in one PR (R10 = R7 + R1, PR E)
+[#42](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/42), merged as `2cdfd3cd2343` on 2026-12-24 at 22:35 UTC.
+
+| Proof | Result |
+|---|---|
+| **R10** order | [deploy 51679325045](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51679325045): `infra-apply` ended 22:36:18, `deploy` started 22:36:23; *0 added, 2 changed, 0 destroyed* |
+| **R7** | `dailyMaintenanceWindow` 01:00 UTC, `PT4H0M0S`; same cluster (`createTime` 2026-12-14T13:27:41) |
+| **R9**, second half | the description is `AvivOps service images` again |
+| **R1** | `AVIVOPS_LOG_LEVEL=DEBUG` in the Deployment; during the E2E 19 DEBUG lines, all *github request* (`method`, `path`, `status`, `attempt`, `duration_ms`, `github_request_id`): no code, PR text or tokens |
+| E2E | [51679573866](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51679573866) passed; two reviews, both `full` |
+| Afterwards | release revisions 11 (deploy), 12 (resume), 13 (pause, `deployed`); paused, no forwarding rules |
+
+- `DEBUG` stays until PR F puts `INFO` back. While paused nothing runs, so nothing is logged.
+- **Still open for R9:** a green *drift* run after this merge.
