@@ -37,7 +37,7 @@ flowchart TB
 
     subgraph CI["GitHub Actions"]
         CIY["ci.yml<br/>every PR: ruff, tests,<br/>image + smoke test"]
-        DEP["deploy.yml<br/>merge to main: build, push,<br/>deploy.sh"] --> E2E["e2e.yml<br/>real PR in a sandbox repo"]
+        DEP["deploy.yml<br/>merge to main: build, push,<br/>helm upgrade"] --> E2E["e2e.yml<br/>real PR in a sandbox repo"]
     end
     DEP -.->|"keyless (Workload<br/>Identity Federation)"| AR
     DEP -.-> POD
@@ -59,14 +59,14 @@ Nothing is stored: no database, no disk writes; GitHub is the source of truth. L
 | Workflow | When | What |
 |---|---|---|
 | [`ci.yml`](.github/workflows/ci.yml) | Every PR (required by the `main` ruleset) | `ruff check .`, the offline test suite, a linux/amd64 image build and a container smoke test (non-root, read-only, `/healthz`, unsigned webhook 401, graceful SIGTERM). No secrets |
-| [`deploy.yml`](.github/workflows/deploy.yml) | A merge to `main` that changes the code, dependencies, image or `deploy/`; or on demand | CI → keyless Google auth (Workload Identity Federation) → build → smoke test of that exact image → push `:<commit sha12>` → [`deploy/deploy.sh`](deploy/deploy.sh), which **keeps the paused or live state** |
-| [`e2e.yml`](.github/workflows/e2e.yml) | After every successful deploy; or on demand. Never on PRs | Resumes the workload if paused, opens a small docs PR in a sandbox repository, expects one AvivOps comment for the head commit, pushes again and expects the **same** comment updated, cleans up, and pauses again in a separate job that always runs |
+| [`deploy.yml`](.github/workflows/deploy.yml) | A merge to `main`; or on demand. It deploys only if the code, the image or the chart changed since the last successful run | CI → keyless Google auth (Workload Identity Federation) → build → smoke test of that exact image → push `:<commit sha12>` → `helm upgrade`, which applies **the state declared in Git, including paused or live**, and rolls back a failed rollout |
+| [`e2e.yml`](.github/workflows/e2e.yml) | After every run that deployed something; or on demand. Never on PRs | Resumes the workload if paused, opens a small docs PR in a sandbox repository, expects one AvivOps comment for the head commit, pushes again and expects the **same** comment updated, cleans up, and pauses again in a separate job that always runs |
 
-Kubernetes manifests are plain YAML in [`deploy/k8s/`](deploy/k8s/README.md). A [Helm chart](deploy/helm/avivops/README.md) that renders the same objects is ready and replaces them in M16. Rollback is `deploy/deploy.sh <earlier image tag>` ([runbook](docs/avivops/phase-1/runbook.md#rollback)).
+The Kubernetes objects are one [Helm chart](deploy/helm/avivops/README.md); [`values-production.yaml`](deploy/helm/values-production.yaml) declares production, including `live: true` or `false`. Rollback is a revert PR ([emergencies](deploy/helm/avivops/README.md#roll-back)).
 
 ## Running costs, pause and resume
 
-The workload is **paused by default** (no load balancer, no pod) and resumed for testing and demos:
+The workload is **paused by default** (no load balancer, no pod). It is resumed for a demo with a PR that sets `live: true` in [`values-production.yaml`](deploy/helm/values-production.yaml), and paused with one that sets it back. The script is for the E2E and emergencies; what it changes lasts until the next deploy:
 
 ```bash
 deploy/workload.sh status    # paused | live
@@ -200,9 +200,9 @@ flowchart TD
 
 ## Development
 
-- **Tests:** `uv run pytest` runs offline, with no API key and no network: fake LLMs, a scripted agent model, a mock Jev transport, a fake GitHub (`httpx.MockTransport`), and fake `kubectl`/`curl` for the deploy scripts. The chart tests need Helm 4.3.3 on the `PATH`. `uv run ruff check .` lints the whole repository. Both run in `ci.yml`.
+- **Tests:** `uv run pytest` runs offline, with no API key and no network: fake LLMs, a scripted agent model, a mock Jev transport, a fake GitHub (`httpx.MockTransport`), and fake `helm`/`kubectl`/`curl` for the deploy scripts. The chart tests need Helm 4.3.3 on the `PATH`. `uv run ruff check .` lints the whole repository. Both run in `ci.yml`.
 - **The service locally:** `uv run --env-file .env uvicorn avivops.app:app --port 8000`, with the App's settings in `.env` (see `.env.example`); GitHub reaches it through a smee.io channel ([checklist](docs/avivops/phase-1/04-external-setup-checklist.md#additional-services)). The container runs `python -m avivops`.
-- **The E2E by hand** (paid, against a live workload): [`deploy/k8s/README.md`](deploy/k8s/README.md#e2e-after-every-deploy-m9).
+- **The E2E by hand** (paid, against a live workload): [chart README](deploy/helm/avivops/README.md#e2e-after-every-deploy).
 - **Dependencies:** after changing `pyproject.toml`, regenerate the pinned list with `uv export --no-dev --no-hashes --format requirements.txt --frozen -o requirements.txt`.
 - **Graph diagram:** `uv run python -m agent_workflow.graph` writes `workflow.png` (git-ignored), rendered by the mermaid.ink web service, so it needs network access.
 - **Langfuse (optional):** I use a self-hosted Langfuse (in `langfuse/`) for tracing and evaluation while developing. It's turned on only when its keys are set in `.env`, it's not in `requirements.txt` or the image, and the application never needs it.

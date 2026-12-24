@@ -223,3 +223,8 @@ A throwaway k3s v1.36.6 in Docker (the live cluster's Kubernetes version) with t
 - New test: no script or workflow applies, creates or replaces objects with `kubectl`, or contains `helm uninstall` or `--take-ownership`.
 - The operations part of `deploy/k8s/README.md` is now in the chart README, rewritten for Helm, with two new sections: rolling back and repairing a stuck release.
 - 1036 passed, `ruff check .` clean. The main README and the runbook still name the old files until M16.6.
+
+### M16.6: docs and PR (me, 2026-12-24)
+- Main README, runbook (status, deploy, rollback, failures, certificate), chart README, 02 (D20–D23), 03, 04 and the phase-2 README describe the Helm path. Phase 1's plans are unchanged; its README says where `deploy.sh` and `deploy/k8s/` went.
+- Also corrected in the runbook: alert policies change through a PR since M14, not with `gcloud`.
+- **The PR must not be merged before the adoption (M16.7).** M16.8's results are recorded in M17's first commit.
