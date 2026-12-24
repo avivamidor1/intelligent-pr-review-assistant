@@ -1,0 +1,152 @@
+# 11 — M17 plan (Step B): representative changes, runbook, docs
+
+> Written 2026-12-24 · **Status: approved 2026-12-24, decisions 1–8 as written** (decision 2: option A, one live window from 2027-01-14).
+> First branch: `avivops/m17-representative-changes` (from `main` at `2b00489`). Its first commit records M16.7 and M16.8.
+> Kept proportionate for a solo project, as M12.0b–M16 were.
+
+## Goal
+Prove that configuration changes made only in GitHub reach the backend (matrix R1–R10 in [03](03-roadmap.md#representative-change-matrix)), then finish the runbook and docs. This closes Phase 2.
+
+## Starting point (checked 2026-12-24, read-only and free)
+- `main` = `2b00489`. 1036 tests pass, `ruff check .` clean.
+- Workload `paused` as declared, image `2b004891ddb5`, release revision 4 `deployed`, no forwarding rules, no workflow running or queued.
+- Certificate `ACTIVE`, issued 2026-12-14, expires 2027-01-28. A production plan says *No changes*.
+
+## Findings
+Plans were run locally with `-lock=false` in throwaway copies. Nothing was applied.
+
+| # | Finding | Consequence |
+|---|---|---|
+| F1 | **The renewal date in our docs is wrong.** Google: renewal starts about 15 days before expiry for 45-day certificates, and 30 days only for 90-day ones ([source](https://docs.cloud.google.com/load-balancing/docs/ssl-certificates/google-managed-certs)). Ours is a 45-day one | It renews from about **2027-01-13**, not 2026-12-29 (decision 2) |
+| F2 | **A revert can deploy nothing.** `changes` compares with the last *successful* run. After a failed deploy and its revert, the files are equal again, so `deploy/changed.sh` says "no" (simulated) | Harmless if Helm rolled back. But if the deploy failed *after* Helm succeeded (the HTTPS check), the bad release would stay, with a green run. The same goes for a half-applied Terraform change (decision 3) |
+| F3 | **R9 can't work as written.** Terraform ignores labels it doesn't declare: our secrets carry the live label `app=avivops`, which isn't in the code, and the plan is empty | R9 changes a declared field instead (decision 6) |
+| F4 | `allowedAccountIds: "0"` passes the schema and the 235 chart, workflow, script and infrastructure tests, but the service refuses to start with it | The R4 value (decision 4) |
+| F5 | R5 + R6 plan as *2 to change*, R7 as *1 to change*, all in place | As the matrix expects |
+| F6 | `github-terraform` holds `roles/container.clusterAdmin`, which includes `container.clusters.update` and `container.operations.get` | **It covers R7**; no bootstrap change |
+| F7 | Changing the cluster's location is refused, but the plan prints the control plane's address and CA certificate, and CI logs are public. Adding a `description` to the static IP is refused in the same way and prints only the public address | R8 uses the IP (decision 5) |
+| F8 | At `DEBUG` the service adds one line per GitHub call (method, path, status, duration). No diffs, PR text or tokens; other libraries' loggers aren't configured | R1 is safe in production |
+
+---
+
+## Decisions (approved 2026-12-24)
+
+### Decision 1 — Order, and what shares a PR
+R10 is "infrastructure and app in one PR", so R7 and R1 together *are* R10. R1's way back travels with R2.
+
+| PR | Contains | Expected | Evidence | Paid E2E |
+|---|---|---|---|---|
+| **A** | This plan, the fix of decision 3, the corrected renewal date | Deploy, revision 5 | Run, E2E | ≈ $0.03 |
+| **B** | **R3**: uv 0.14.0 in the Dockerfile, `ci.yml` and `e2e.yml` | New image `:<sha12>` | Image tag in the cluster, E2E | ≈ $0.03 |
+| **C** | **R5** `keepCount` 10 → 15, **R6** threshold 3 h → 4 h | Applied. **Deploy and E2E skipped: the first real proof** | The run's jobs; `describe` of both; same policy ID; `helm history` unchanged | none |
+| **D** | **R8** (draft, never merged) | `infra / plan` red | The red check | none |
+| — | **R9**: you change one field in the console, then a *drift* run | *drift* red, naming the repository | The run's summary | none |
+| **E** | **R10** = **R7** maintenance window + **R1** `logLevel: DEBUG` | `infra-apply` first, then the deploy. The apply also removes R9's drift | Job order; cluster `describe`; the Deployment's env; DEBUG lines from the E2E's pod; next *drift* run green | ≈ $0.03 |
+| **F** | **R2** `live: true`, **R1** back to `INFO` | Load balancer up, HTTPS stable | `status`, forwarding rules, E2E | ≈ $0.02 |
+| **G** | **R4** the broken value | Deploy red, Helm back on the previous revision | `helm history`, measured outage, alert emails | none (the deploy failed) |
+| **H** | The revert of G | A real deploy (decision 3), HTTPS 200 | Run, E2E | ≈ $0.02 |
+| **I** | **R2** back: `live: false` | No Ingress, 0 pods, certificate kept | `status`, forwarding rules, certificate | ≈ $0.03 |
+| **J** | Runbook, READMEs, results | Docs only: no workflow deploys | CI | none |
+
+- PRs A–E don't need the live window. F–I are the window.
+- R3 is an image change, not a change in `src/`. The path is the same (build, smoke test, push, Helm), and inventing a code change for the test adds nothing.
+- C and E stay separate: C is the infrastructure-only proof, E the combined one.
+- Results are recorded here after each PR, on a docs branch that becomes PR J.
+
+**Cost:** six E2E runs, ≈ $0.16, plus ≈ $1 per day live. Expected total: under $4 for a window of up to three days.
+
+### Decision 2 — One live window, from 2027-01-14
+| Option | For | Against |
+|---|---|---|
+| **A. One window from Thursday 2027-01-14** (recommended) | R2, R4 and the renewal together, as you asked; two weeks before the expiry | Phase 2 closes in mid-January |
+| B. R2 and R4 on 2026-12-29, the renewal in January | The matrix is done this year | A second window: two more PRs, two more E2E runs |
+
+A window on 2026-12-29 alone would not renew the certificate.
+
+**The sequence:** F → HTTPS stable → G → rollback → H → leave it alone → certificate renewed → I.
+- R4 goes first, because every new pod restarts the uptime that `avivops-left-running` measures. Afterwards the pod runs undisturbed: **the email should come after 4 hours, not 3, which also proves R6 live.**
+- Renewal needs the domain to reach the load balancer on port 443, which is why it can't happen while paused. Google gives no duration and says it can take days. I check `EXPIRE_TIME` when you ask.
+- **Limit:** not renewed after 3 days → we look at the status together before paying for more.
+- **If it expires anyway:** nobody is served while paused, but every E2E would fail. The way back is in the runbook (up to 60–90 minutes live).
+
+### Decision 3 — Fix F2 before R4 (PR A)
+In `deploy.yml`'s `changes` job: if the last completed run on `main` wasn't successful, apply and deploy everything, as a manual run does. One more API call, about five lines, plus tests.
+- Then "roll back with a revert PR" is always true, and H is a real deploy.
+- A cancelled run counts too. The worst case is one unnecessary deploy.
+- *Alternative:* no code, a runbook rule "after reverting a failed deploy, run *deploy* by hand". Easy to forget during an incident.
+
+### Decision 4 — R4: `allowedAccountIds: "0"`
+It is one line in `values-production.yaml`, valid by its format, and the service exits at start. Nothing is exposed: a service that did start with it would let no account through. The deploy's smoke test uses its own settings, so the failure is first seen in the cluster, which is the point.
+
+| Time | What happens |
+|---|---|
+| 0 | Helm applies it. `Recreate` stops the good pod: **the outage starts** |
+| 0–5 min | The new pod keeps crashing. Helm waits for its 5-minute timeout |
+| 5 min | Helm goes back to the previous revision; the good pod starts (about 2¼ min) |
+| ≈ 7–8 min | HTTPS 200 again. The run is red; no E2E |
+
+- **Before the merge:** HTTPS 200, nothing running, you at the keyboard. I poll `/healthz` every 5 seconds to measure the outage.
+- **Expected emails:** `avivops-container-restarts`, probably `avivops-error-logged`. Webhooks in that window get a 502; only the sandbox and your own repositories are affected.
+- **Putting Git right:** `main` still declares the broken value, so **no manual deploy in between**. Right after the rollback: GitHub's *Revert* button on G → PR H → CI → merge. H deploys a new image with the good value, and its E2E proves it.
+- **If the rollback fails too:** merge H at once; it is the same fix.
+
+### Decision 5 — R8: a `description` on the static IP
+It looks harmless, but Google can't change it in place, so Terraform would replace the address (and with it DNS and the trusted-proxy setting).
+- **Three locks against merging:** a draft PR titled *DO NOT MERGE*; the required check `infra / plan` is red and nobody can bypass it; and the apply on `main` would fail on the same `prevent_destroy`.
+- I record the red check, then **you close the PR** and we delete the branch.
+- The cluster case (F7) was refused locally, by `prevent_destroy` and by the plan guard.
+
+### Decision 6 — R9: the image repository's description
+- **You, guided, in the console:** Artifact Registry → `avivops` → *Edit repository* → change only *Description* (now `AvivOps service images`) → save. It affects nothing.
+- **When:** after C is merged. If you do it on Sunday 2026-12-27, the scheduled weekly run on Monday (06:17 UTC) finds it by itself, and GitHub emails you. Otherwise: *Actions → drift → Run workflow*.
+- PR E's plan then shows two updates, the cluster and the repository, and its merge removes the drift. This saves a separate deploy.
+
+### Decision 7 — What stays afterwards
+| Change | Afterwards |
+|---|---|
+| R5 `keepCount` 15 | **Stays.** Five more images to roll back to, for a few cents a month at most |
+| R6 threshold 4 h | **Stays.** Fewer emails during a demo; a forgotten pause costs $0.04 more. The alert's text, its test and the docs change with it |
+| R7 maintenance window, daily 01:00–05:00 UTC | **Stays.** Cluster upgrades happen at night. Google asks for at least 48 hours in 92 days, in blocks of at least 4 hours ([source](https://docs.cloud.google.com/kubernetes-engine/docs/concepts/maintenance-windows-and-exclusions)) |
+| R1 `DEBUG`, R4, R9 | Put back |
+
+### Decision 8 — The final docs, and what closes Phase 2
+**Runbook** (stays at `docs/avivops/phase-1/runbook.md`: the alert emails link to it; it loses "Phase 1" in its title):
+- **New: infrastructure.** Changing it by PR; a red plan or a guard refusal; a failed or partial apply; drift (keep it or undo it); a state lock.
+- **New: adding a secret**, the PR and then the first value; **rebuilding**, a link to the one list in 04 §6.
+- **Changed:** rollback and "deploy red" with what R4 showed, including the measured outage; pause and resume by PR; the 4 h threshold.
+- **Certificate:** the correct dates. After this renewal the next one is due about 45 days later, so this is a **recurring** task: a live window in the last 15 days, or accept the expiry and allow 60–90 minutes at the next resume.
+
+**Main README:** Terraform, `infra.yml` and `drift.yml` are missing, and the limits still say "no Terraform". Add them, with the manual prerequisites and a link to Phase 2.
+**Also:** 04 final, 03 and the phase-2 README done, `infra/README.md`, the chart README, and one status line in `docs/PLAN.md` §16 ("proposed" → "complete").
+
+**Phase 2 is complete when:**
+1. R1–R10 each have recorded evidence.
+2. The workload is paused, the release is `deployed`, a *drift* run is green, and nothing is running.
+3. PR J is merged.
+
+The renewal is not a condition: if Google takes too long, it stays a dated runbook item.
+
+---
+
+## Subtasks
+
+| # | Who | Subtask | When |
+|---|---|---|---|
+| **M17.0** | me | Commit this plan with your decisions | on approval |
+| **M17.1** | me, then **you** merge | Decision 3 and its tests; the renewal date in the runbook, chart README and 04. PR A | from now |
+| **M17.2** | **you**, then me, **you** merge | You comment `@dependabot rebase` on #32; I read *OIDC token available* and record it here and in 08 (S3). Then PR B; Dependabot closes #32 itself, or you do | after A |
+| **M17.3** | me, **you** merge | PR C (R5, R6) | after B |
+| **M17.4** | me, **you** close | PR D (R8) | any time |
+| **M17.5** | **you**, guided, then me, **you** merge | R9 in the console, the *drift* run, PR E (R7, R1, R10) | after C |
+| **M17.6** | me, **you** merge | The live window: PRs F, G, H, I | from 2027-01-14 |
+| **M17.7** | me, **you** merge | PR J and the closing summary | after I |
+
+Each code subtask: tests and ruff, one commit, a short report, then I wait for your "continue". I ask before every merge that costs something.
+
+## Risks
+- **R7 is rejected at the apply** (only the API checks it): `infra-apply` is red, the app deploy doesn't run, and we fix forward.
+- **A forgotten live window:** ≈ $1 per day; `avivops-left-running` emails once per incident, and the budget alerts.
+- **Another merge during the window** restarts the pod: none except G, H and I. Dependabot waits.
+- **Dates:** the E2E token expires 2027-03-15, after all of this.
+
+## Out of scope
+Product changes; new IAM roles; a staging environment; `helm uninstall`; replacing or deleting any resource; renewing the E2E token (a runbook item).
