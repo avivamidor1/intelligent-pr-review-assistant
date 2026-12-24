@@ -125,7 +125,7 @@ jobs:
       # Everything that can fail for free goes before the resume, which starts the LB's billing.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          version: "0.13.15" # same uv as the Dockerfile
+          version: "0.14.0" # same uv as the Dockerfile
           enable-cache: true
       - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
         with:
