@@ -318,6 +318,9 @@ def test_terraform_identity_has_no_iam_admin_and_ar_only_on_the_repository() -> 
         or r in {"roles/iam.securityAdmin", "roles/iam.serviceAccountAdmin", "roles/iam.roleAdmin"}
     ]
     assert not bad, f"github-terraform project roles: {bad}"
+    # M17.3: reading the cluster lists its node pools' instance groups. Autopilot only has node
+    # pools while (and for hours after) a pod runs, so without this only some applies fail.
+    assert "roles/compute.viewer" in project_roles
     repo = [b for b in members if b.labels[0] == "google_artifact_registry_repository_iam_member"]
     assert [_attr(b.body, "repository") for b in repo] == ["avivops"]
 
