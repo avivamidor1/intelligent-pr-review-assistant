@@ -13,11 +13,13 @@ import re
 import shlex
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from packaging.requirements import Requirement
 from test_helm_chart import _helm
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -125,6 +127,15 @@ def test_ci_uses_the_dockerfiles_uv_version(ci: dict[str, Any]) -> None:
     assert docker_uv
     setup_uv = [s for s in ci["jobs"]["lint-test"]["steps"] if s.get("uses", "").startswith("astral-sh/setup-uv@")]
     assert len(setup_uv) == 1 and setup_uv[0]["with"]["version"] == docker_uv.group(1)
+
+
+def test_the_dockerfiles_uv_builds_the_package_with_its_bundled_backend() -> None:
+    # Outside the range, uv downloads an unlocked `uv_build` from PyPI on every image build.
+    docker_uv = re.search(r"ghcr\.io/astral-sh/uv:(\d+\.\d+\.\d+)", (ROOT / "Dockerfile").read_text(encoding="utf-8"))
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    (backend,) = [Requirement(r) for r in pyproject["build-system"]["requires"]]
+    assert docker_uv and backend.name == "uv_build"
+    assert backend.specifier.contains(docker_uv.group(1))
 
 
 def test_ci_installs_the_pinned_helm_before_the_tests(ci: dict[str, Any]) -> None:
