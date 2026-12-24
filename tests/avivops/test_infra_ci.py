@@ -184,7 +184,7 @@ def test_infrastructure_paths_count_as_changed(repo: Path, path: str) -> None:
 
 @pytest.mark.parametrize(
     "path",
-    ["src/avivops/app.py", "deploy/k8s/30-deployment.yaml", "docs/infra/notes.md", ".github/workflows/infra.yml.bak"],
+    ["src/avivops/app.py", "deploy/helm/avivops/templates/deployment.yaml", "docs/infra/notes.md", ".github/workflows/infra.yml.bak"],
 )
 def test_other_paths_do_not(repo: Path, path: str) -> None:
     result = _changed(repo, *_commit(repo, path))

@@ -25,8 +25,8 @@ flowchart LR
 | M12 | Terraform bootstrap | ✅ 2026-12-20 | Yes: new bucket, 2 service accounts, WIF providers; existing pool/provider/deployer imported unchanged |
 | M13 | Terraform production stack (imports) | ✅ 2026-12-21 | Only Terraform state (imports); no resource changes |
 | M14 | Terraform in CI | ✅ 2026-12-22 | Workflows; the first CI apply is a no-op |
-| M15 | Helm chart (offline) | 🟨 PR open; done when merged | No |
-| M16 | Helm in CI | ⬜ | Yes: Helm adopts the workload; deploys go through Helm |
+| M15 | Helm chart (offline) | ✅ 2026-12-24 | No |
+| M16 | Helm in CI | 🟨 PR open; the adoption comes right before the merge | Yes: Helm adopts the workload; deploys go through Helm |
 | M17 | Representative changes, runbook, docs | ⬜ | Yes: the test matrix, each through a PR |
 
 M15 can be developed in parallel with M12–M14 (it's offline), but it merges before M16 and nothing in M15 touches the cluster.
@@ -107,7 +107,7 @@ M15 can be developed in parallel with M12–M14 (it's offline), but it merges be
 - **Dependencies:** M11 (Helm installed).
 - **Acceptance:** `helm lint` clean; all ported policy tests pass on both renderings; equivalence test passes.
 - **Testing:** offline only.
-- **As built (2026-12-22/24, [09-m15-plan.md](09-m15-plan.md)):** subtasks regrouped (M15.1 chart; M15.2 policy tests and Helm in CI; M15.3 equivalence and cross-layer tests; M15.4 docs and PR; M15.5 the merge). Required values, including the image tag, come from `values.schema.json` instead of `required`. The live rendering equals `deploy/k8s/10`–`60` apart from the certificate's `keep` annotation (`helm template` adds no Helm labels). The checks run in `lint-test`, so no new required check. 54 deliberate faults, all caught; 983 passed, `ruff check .` clean. Nothing touched the cluster.
+- **As built (2026-12-22/24, [09-m15-plan.md](09-m15-plan.md)):** subtasks regrouped (M15.1 chart; M15.2 policy tests and Helm in CI; M15.3 equivalence and cross-layer tests; M15.4 docs and PR; M15.5 the merge). Required values, including the image tag, come from `values.schema.json` instead of `required`. The live rendering equals `deploy/k8s/10`–`60` apart from the certificate's `keep` annotation (`helm template` adds no Helm labels). The checks run in `lint-test`, so no new required check. 54 deliberate faults, all caught; 983 passed, `ruff check .` clean. Nothing touched the cluster. M15.5 (the merge): deploy (still `deploy.sh`) and E2E passed, workload paused.
 
 ## M16 — Helm in CI (adoption, `deploy.sh` removed)
 
@@ -123,7 +123,8 @@ M15 can be developed in parallel with M12–M14 (it's offline), but it merges be
 - **Dependencies:** M14, M15.
 - **Acceptance:** no `kubectl apply` left in any workflow or script; a merge deploys through Helm; E2E green; `helm history avivops` shows the adoption and the merge's revision.
 - **Testing:** offline tests; the merge's deploy + E2E.
-- **Risk note:** between M16.5 and the merge, no other merge may trigger the old `deploy.sh` (it would re-apply raw manifests over Helm-owned objects). Adoption is done minutes before the merge.
+- **As built (2026-12-24, [10-m16-plan.md](10-m16-plan.md)):** subtasks regrouped (M16.1 `workload.sh`; M16.2 a local rehearsal of the adoption; M16.3 `deploy.yml` and `deploy/changed.sh`; M16.4 `e2e.yml`; M16.5 removals; M16.6 docs and PR; M16.7 the adoption; M16.8 the merge). The adoption first moves field ownership from `kubectl` to Helm. Deploys and E2E runs are skipped when nothing in the app or chart changed (D20). 76 deliberate faults, all caught; 1036 passed, `ruff check .` clean.
+- **Risk note:** between the adoption (M16.7) and the merge, no other merge may trigger the old `deploy.sh` (it would re-apply raw manifests over Helm-owned objects). Adoption is done minutes before the merge.
 
 ## M17 — Representative changes, runbook, docs
 
@@ -142,7 +143,7 @@ M15 can be developed in parallel with M12–M14 (it's offline), but it merges be
 | R1 | `logLevel: INFO → DEBUG` (and back) | Helm values | New revision, rollout, the Deployment's env shows the new value | `helm history`, `kubectl get deploy -o yaml`, DEBUG lines in Cloud Logging |
 | R2 | `live: false → true`, later `→ false` | Helm values | LB created, HTTPS stable; later Ingress gone, 0 pods, certificate kept | `workload.sh status`, `gcloud compute forwarding-rules list`, `ssl-certificates list` |
 | R3 | A code change | App | New image `:<sha12>` deployed; E2E green | as Phase 1 |
-| R4 | A deliberately broken value while live (e.g. a readiness path that 404s) | Helm | Rollout fails, `--rollback-on-failure` restores the last revision, workflow red, service keeps answering | `helm history` (failed + rollback), HTTPS 200 throughout |
+| R4 | A deliberately broken value while live (e.g. a readiness path that 404s) | Helm | Rollout fails, `--rollback-on-failure` restores the last revision, workflow red. **The service is down from the start of the rollout until the rollback is Ready** (up to the 5-minute timeout, then the pod start): `Recreate` stops the old pod first (*corrected in M16.2*) | `helm history` (failed + rollback), HTTPS 200 again afterwards |
 | R5 | AR cleanup `keepCount 10 → 15` | Terraform, in place | Plan "1 to change", apply on merge | `gcloud artifacts repositories describe` |
 | R6 | `avivops-left-running` threshold 3 h → 4 h (in the JSON) | Terraform, in place | Policy updated, same ID | `gcloud monitoring policies describe` |
 | R7 | A new resource: cluster maintenance window (or a resource label) | Terraform, add/in place | Applied on merge | `gcloud container clusters describe` |

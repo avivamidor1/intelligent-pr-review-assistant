@@ -151,3 +151,12 @@ Any cluster command, `helm install` or `upgrade`, and the adoption (M16); change
 ### M15.4: docs and PR (me, 2026-12-24)
 - New chart README; `deploy/k8s/README.md` points to it; D20 and D21 (02), the roadmap (03), N-1 and N-4 (04) and the phase-2 README updated. The main README mentions the chart; it and the runbook still describe `deploy.sh`, which is what runs until M16.
 - M15.5's results are recorded in M16's first commit.
+
+### M15.5: the merge (you, then me read-only, 2026-12-24)
+| Run | Result |
+|---|---|
+| [PR #35](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/35) | `lint-test`, `image` and `infra / plan` green; merged as `58e4b46d43c6` |
+| [deploy 51572698740](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51572698740) (push) | success in 3 min 14 s, still through `deploy.sh`, on the paused path. `infra-apply` skipped (no infrastructure change). Every object *unchanged* except the Deployment (the new image) |
+| [e2e 51573235745](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51573235745) (`workflow_run`) | success in 9 min 3 s. HTTPS stable after 348 s; review after 16.5 s, same comment updated after 11.1 s; `restore` paused again |
+
+State afterwards: `paused` (0 replicas, no Ingress, no forwarding rules), image `58e4b46d43c6`; the certificate is `ACTIVE` and expires 2027-01-28. **M15 is done.**
