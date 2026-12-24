@@ -19,7 +19,7 @@
 
 | When | What | How |
 |---|---|---|
-| **From 2026-12-29, before 2027-01-28** | Certificate renewal (it renews only while the LB is up) | [Certificate renewal](#certificate-renewal) |
+| **From about 2027-01-13, before 2027-01-28** | Certificate renewal (it renews only while the LB is up) | [Certificate renewal](#certificate-renewal) |
 | **Before 2027-03-15** | The E2E token `avivops-e2e` expires | [E2E token renewal](#e2e-token-renewal) |
 | From 2027-09-01 at the earliest | Google may start charging for alerting (≈ $0.35 per metric reference a month) | Re-check the Cloud Monitoring pricing page; the two metric policies would be affected |
 
@@ -117,8 +117,8 @@ GitHub App settings → *Advanced → Recent Deliveries* → pick the delivery �
 
 ## Certificate renewal
 
-The Google-managed certificate (expires **2027-01-28**) renews from about 30 days before expiry, **only while the LB is up**.
-1. From 2026-12-29: a PR with `live: true` (not `workload.sh resume`: the next deploy would pause it again).
+The Google-managed certificate (expires **2027-01-28**) lasts 45 days. Google starts renewing those [about 15 days before expiry](https://docs.cloud.google.com/load-balancing/docs/ssl-certificates/google-managed-certs), **only while the LB is up**.
+1. From about 2027-01-13: a PR with `live: true` (not `workload.sh resume`: the next deploy would pause it again).
 2. Leave it up for a few hours (≈ $0.04/h; `avivops-left-running` will email after 3 h, expected), checking `gcloud compute ssl-certificates list` for a later `EXPIRE_TIME`.
 3. Renewed → a PR with `live: false`. Not yet → leave it up longer, or pause and try again another day.
 4. Good moment for Phase 2's live tests (M17).

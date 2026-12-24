@@ -1,6 +1,6 @@
 # 10 — M16 plan (Step B): Helm in CI (adoption, `deploy.sh` removed)
 
-> Written 2026-12-24 · **Status: approved 2026-12-24, decisions 1–11 as written** (decision 11 includes downloading `rancher/k3s` for the local rehearsal).
+> Written 2026-12-24 · **Status: approved 2026-12-24, decisions 1–11 as written** (decision 11 includes downloading `rancher/k3s` for the local rehearsal). **M16 complete 2026-12-24.**
 > Branch: `avivops/m16-helm-in-ci` (from `main` at `58e4b46`). Its first commit records M15.5.
 > Kept proportionate for a solo project, as M12.0b–M15 were.
 
@@ -228,3 +228,17 @@ A throwaway k3s v1.36.6 in Docker (the live cluster's Kubernetes version) with t
 - Main README, runbook (status, deploy, rollback, failures, certificate), chart README, 02 (D20–D23), 03, 04 and the phase-2 README describe the Helm path. Phase 1's plans are unchanged; its README says where `deploy.sh` and `deploy/k8s/` went.
 - Also corrected in the runbook: alert policies change through a PR since M14, not with `gcloud`.
 - **The PR must not be merged before the adoption (M16.7).** M16.8's results are recorded in M17's first commit.
+
+### M16.7: the adoption (you, guided, 2026-12-24)
+Decision 2's steps, with the PR green and nothing running or queued. Release `avivops`, revision 1.
+- All seven objects kept their UID, creation time and `spec`. The Deployment's generation went from 49 to 51 (annotations only). The certificate is unchanged.
+
+### M16.8: the merge (you, then me, 2026-12-24)
+[PR #36](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/36), merged as `2b004891ddb5`.
+
+| Run | Result |
+|---|---|
+| Deploy [51610397693](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51610397693) | Success in 1 min 24 s. Base `58e4b46`; infrastructure changed: no, app changed: yes. Revision 2. No missing role for `github-deployer` |
+| E2E [51610641183](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51610641183) | Success in 8 min 9 s. Pod Ready after 134 s, HTTPS stable 163 s later, reviews after 10.8 s and 10.7 s. Revisions 3 (resume) and 4 (pause) |
+
+Checked again at the start of M17, read-only: `paused` as declared, revision 4 `deployed`, no forwarding rules, certificate `ACTIVE` until 2027-01-28, nothing running. **M16's acceptance criteria are met.**

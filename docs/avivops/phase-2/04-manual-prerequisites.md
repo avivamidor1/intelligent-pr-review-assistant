@@ -37,14 +37,14 @@ An item stays manual for one of four reasons:
 | N-2 | **Apply `infra/bootstrap`** with your own credentials | A, D | ✅ M12.4 (2026-12-19/20), then whenever bootstrap changes | Done once ([06](06-m12-plan.md#m124-the-live-bootstrap-you-guided-2026-12-1920)): `gcloud services enable cloudresourcemanager.googleapis.com` (needed before the first plan: refreshing project IAM uses it, with ADC's quota project `aviv-517610`) → `gcloud auth application-default login` → `terraform init` (local state) → `plan` → `apply` → `backend.tf` → `terraform init -migrate-state` into `gs://aviv-517610-tfstate/bootstrap/`. **Later changes:** CI doesn't plan bootstrap (D20); you plan locally before the merge and record it in the PR, then apply after the merge ([`infra/README.md`](../../../infra/README.md)). **Accepted:** project Owners/Editors (incl. the Compute Engine default SA) can reach the state bucket through Google's default convenience bindings ([06](06-m12-plan.md) decision 5) |
 | N-3 | Apply the first `infra/production` imports locally | A (CI apply doesn't exist yet) | ✅ M13.5 (2026-12-21) | Done ([07](07-m13-plan.md#m135-the-import-you-guided-2026-12-21)): `terraform init` (created the empty `production` state) → `plan -generate-config-out` (the cluster draft) → `plan -out` → reviewed together → `apply`: 20 imported, 0 changed → `plan` = no changes. **Since M14**, CI plans production changes on PRs and applies them on merge ([`infra/README.md`](../../../infra/README.md)) |
 | N-4 | Add `infra / plan` (and `chart`, if separate) to the ruleset's required checks | B | ✅ `infra / plan` in M14.6 (2026-12-22). No `chart` check: the chart tests are part of `lint-test` (M15) | Repo → Settings → Rules → Rulesets → `main` |
-| N-5 | Helm adoption of the live objects and the first `helm upgrade --install` | A (CI's Helm path doesn't exist yet) | M16.7 | Once: the seven steps of the [M16 plan](10-m16-plan.md), decision 2, from your laptop, right before the M16 merge. A rebuilt cluster doesn't need it |
+| N-5 | Helm adoption of the live objects and the first `helm upgrade --install` | A (CI's Helm path doesn't exist yet) | ✅ M16.7 (2026-12-24) | Done once: the seven steps of the [M16 plan](10-m16-plan.md), decision 2, from your laptop, right before the M16 merge. A rebuilt cluster doesn't need it |
 | N-6 | Add the first value of any **new** secret | C | whenever a PR adds a secret | After the merge that creates it: `gcloud secrets versions add NAME --data-file=-` |
 
 ## 4. Recurring manual items
 
 | When | Item | Phase 2 change |
 |---|---|---|
-| From 2026-12-29, before 2027-01-28 (and every ~45 days while the LB is used this way) | Certificate renewal needs the LB up for a while | Done by PR: `live: true`, then `live: false` (no CLI) |
+| From about 2027-01-13 (15 days before expiry), before 2027-01-28, and then in the last 15 days of every 45-day certificate | Certificate renewal needs the LB up for a while | Done by PR: `live: true`, then `live: false` (no CLI) |
 | Before 2027-03-15 | Renew the E2E token (checklist G8) | Unchanged |
 | On rotation | New secret value → new version → restart (`kubectl rollout restart` or a deploy) | Unchanged |
 | Rarely | Bootstrap changes (a new CI identity, a role change) | Applied by you (N-2) |
