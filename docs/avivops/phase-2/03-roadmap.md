@@ -26,7 +26,7 @@ flowchart LR
 | M13 | Terraform production stack (imports) | ✅ 2026-12-21 | Only Terraform state (imports); no resource changes |
 | M14 | Terraform in CI | ✅ 2026-12-22 | Workflows; the first CI apply is a no-op |
 | M15 | Helm chart (offline) | ✅ 2026-12-24 | No |
-| M16 | Helm in CI | ⬜ | Yes: Helm adopts the workload; deploys go through Helm |
+| M16 | Helm in CI | 🟨 in progress ([10](10-m16-plan.md)) | Yes: Helm adopts the workload; deploys go through Helm |
 | M17 | Representative changes, runbook, docs | ⬜ | Yes: the test matrix, each through a PR |
 
 M15 can be developed in parallel with M12–M14 (it's offline), but it merges before M16 and nothing in M15 touches the cluster.
