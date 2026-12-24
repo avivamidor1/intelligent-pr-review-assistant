@@ -26,7 +26,7 @@ flowchart LR
 | M13 | Terraform production stack (imports) | ✅ 2026-12-21 | Only Terraform state (imports); no resource changes |
 | M14 | Terraform in CI | ✅ 2026-12-22 | Workflows; the first CI apply is a no-op |
 | M15 | Helm chart (offline) | ✅ 2026-12-24 | No |
-| M16 | Helm in CI | 🟨 PR open; the adoption comes right before the merge | Yes: Helm adopts the workload; deploys go through Helm |
+| M16 | Helm in CI | ✅ 2026-12-24 | Yes: Helm adopts the workload; deploys go through Helm |
 | M17 | Representative changes, runbook, docs | ⬜ | Yes: the test matrix, each through a PR |
 
 M15 can be developed in parallel with M12–M14 (it's offline), but it merges before M16 and nothing in M15 touches the cluster.
@@ -123,7 +123,7 @@ M15 can be developed in parallel with M12–M14 (it's offline), but it merges be
 - **Dependencies:** M14, M15.
 - **Acceptance:** no `kubectl apply` left in any workflow or script; a merge deploys through Helm; E2E green; `helm history avivops` shows the adoption and the merge's revision.
 - **Testing:** offline tests; the merge's deploy + E2E.
-- **As built (2026-12-24, [10-m16-plan.md](10-m16-plan.md)):** subtasks regrouped (M16.1 `workload.sh`; M16.2 a local rehearsal of the adoption; M16.3 `deploy.yml` and `deploy/changed.sh`; M16.4 `e2e.yml`; M16.5 removals; M16.6 docs and PR; M16.7 the adoption; M16.8 the merge). The adoption first moves field ownership from `kubectl` to Helm. Deploys and E2E runs are skipped when nothing in the app or chart changed (D20). 76 deliberate faults, all caught; 1036 passed, `ruff check .` clean.
+- **As built (2026-12-24, [10-m16-plan.md](10-m16-plan.md)):** subtasks regrouped (M16.1 `workload.sh`; M16.2 a local rehearsal of the adoption; M16.3 `deploy.yml` and `deploy/changed.sh`; M16.4 `e2e.yml`; M16.5 removals; M16.6 docs and PR; M16.7 the adoption; M16.8 the merge). The adoption first moves field ownership from `kubectl` to Helm. Deploys and E2E runs are skipped when nothing in the app or chart changed (D20). 76 deliberate faults, all caught; 1036 passed, `ruff check .` clean. M16.7 (you): seven objects adopted, none recreated. M16.8 (the merge): deploy through Helm in 1 min 24 s, E2E passed, workload paused at revision 4.
 - **Risk note:** between the adoption (M16.7) and the merge, no other merge may trigger the old `deploy.sh` (it would re-apply raw manifests over Helm-owned objects). Adoption is done minutes before the merge.
 
 ## M17 — Representative changes, runbook, docs
