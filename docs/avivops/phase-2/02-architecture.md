@@ -62,9 +62,9 @@ deploy/
   deploy.sh             removed (M16)
   k8s/                  removed (M16), after the chart has taken over
   artifact-registry-cleanup.json   removed (M13), now Terraform
-.github/workflows/      ci.yml (+ infra, chart jobs), deploy.yml (+ changes, infra-apply; helm),
+.github/workflows/      ci.yml (+ infra job; Helm in lint-test), deploy.yml (+ changes, infra-apply; helm),
                         infra.yml (reusable: plan or apply), e2e.yml (state from Git)
-tests/avivops/          test_k8s_manifests.py → rendered chart; new test_infra_policy.py;
+tests/avivops/          test_k8s_manifests.py → test_helm_chart.py (rendered chart); new test_infra_policy.py;
                         test_workflows.py, test_workload_script.py updated; test_deploy_script.py removed
 ```
 
@@ -116,6 +116,7 @@ tests/avivops/          test_k8s_manifests.py → rendered chart; new test_infra
 - **No approval gate (P4):** the reviewed PR plan is the approval, as Phase 1 decided for deploys. The "no destroy/replace" check in `infra.yml` plus `prevent_destroy` stop accidents. A required reviewer on an `infrastructure` environment can be added later in one setting.
 - **Paths:** `deploy.yml` triggers gain `infra/**`; docs-only merges still deploy nothing.
 - **As built in M14 (2026-12-22, [08](08-m14-plan.md)):** (a) "the infrastructure changed" also covers `deploy/monitoring/**` (Terraform reads the alert JSON) and `infra.yml` itself, one list in `infra/changed.sh`; (b) the no-destroy check is `infra/check_plan.py`, an allow-list that also refuses `forget`, and it runs on PR plans too; (c) the app deploy still runs on every `deploy.yml` run, so an infrastructure-only merge also triggers the E2E: "only if the app changed" is deferred to M16; (d) `deploy` also requires `changes` to have succeeded; (e) the required check is named `infra / plan`; `validate` runs only when the infrastructure changed; (f) on every plan, `testIamPermissions` with the planner's own token shows it can't write or read secret values.
+- **Decided in M15 (2026-12-22, [09](09-m15-plan.md)):** no `chart` job. The chart checks are pytest tests in `lint-test`, which installs Helm; no new required check.
 
 ### D21 — The Helm chart
 - **Scope:** one chart, `deploy/helm/avivops/`, one release `avivops` in namespace `avivops`; templates are today's `10`–`60` manifests, byte-for-byte where GKE cares (the Service's NEG annotation).
@@ -126,6 +127,7 @@ tests/avivops/          test_k8s_manifests.py → rendered chart; new test_infra
 - **Release storage:** Helm keeps release history in Kubernetes Secrets of type `helm.sh/release.v1` (rendered manifests, no secret values here). This is a deliberate exception to Phase 1's "no Secret objects" rule, which was about secret values; `--history-max 10`.
 - **Cross-layer test:** an offline test checks that the names shared with Terraform match (IP name, secret names, KSA principal, project, AR path).
 - **Adoption (one time, M16):** add `app.kubernetes.io/managed-by=Helm` and the annotations `meta.helm.sh/release-name=avivops`, `meta.helm.sh/release-namespace=avivops` to the existing objects, server dry run, then the first `helm upgrade --install` from your laptop on the paused path. Verified against the Helm docs in M16 Step B.
+- **As built in M15 (2026-12-24, [09](09-m15-plan.md)):** (a) the tag and every other value are required by `values.schema.json`, not by the template function `required`, which `helm lint --strict` lets pass; the schema also refuses wrong types and unknown keys; (b) the deploy must pass the tag with **`--set-string`**, not the `--set` above and in D23: an all-digit tag would become a number; (c) object names are literal, not derived from the release name; (d) Helm orders the custom resources after the Deployment and the Ingress, which only matters on a rebuilt cluster (M16 Step B).
 
 ### D22 — The paused/live state is declared in Git (P1)
 - **Problem:** Phase 1's deploys *read* the state from the cluster and keep it. Under GitOps, Git must say whether the backend is live.

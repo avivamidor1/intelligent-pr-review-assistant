@@ -125,6 +125,7 @@ Any cluster command, `helm install` or `upgrade`, and the adoption (M16); change
 - On a rebuilt cluster, Helm creates the Service, Deployment and Ingress before the custom resources they refer to (F8). Decide in M16 Step B whether waiting is enough.
 - Move `test_workflows.py`'s two reads of `30-deployment.yaml` (image repository, App client ID) to `values-production.yaml` when `deploy/k8s/` goes.
 - Read Dependabot's "OIDC token available" line (08, M14.8).
+- App-change gating of the deploy (D20), deferred from M14.
 
 ---
 
@@ -146,3 +147,7 @@ Any cluster command, `helm install` or `upgrade`, and the adoption (M16); change
 - `tests/avivops/test_chart_equivalence.py`: the live chart, rendered with the manifests' own tag, equals `deploy/k8s/10`–`60` apart from `keep`. It also keeps the Namespace check and the secret-text scan of those files. **M16 deletes this file with `deploy/k8s/`.**
 - `test_helm_chart.py` gains the checks of decision 7, reading Terraform with `test_infra_policy.py`'s helpers. Two limits: the A record is compared by its first label only (the zone's domain isn't in the code), and the IP address in `forwardedAllowIps` stays a fixed value in the test.
 - Mutation check: 23 one-sided edits (chart, manifests, values, Terraform, workflows); all caught.
+
+### M15.4: docs and PR (me, 2026-12-24)
+- New chart README; `deploy/k8s/README.md` points to it; D20 and D21 (02), the roadmap (03), N-1 and N-4 (04) and the phase-2 README updated. The main README mentions the chart; it and the runbook still describe `deploy.sh`, which is what runs until M16.
+- M15.5's results are recorded in M16's first commit.

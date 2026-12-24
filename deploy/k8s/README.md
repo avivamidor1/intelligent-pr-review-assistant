@@ -2,6 +2,8 @@
 
 Plain manifests (architecture D10), applied by [`deploy/deploy.sh`](../deploy.sh), which `.github/workflows/deploy.yml` runs on every merge to `main` that changes the image or the manifests (M8). The numeric prefixes set the apply order: the script applies the files alphabetically, and the Namespace must exist first. **Never `kubectl apply -f deploy/k8s/` by hand any more:** the image tag in `30-deployment.yaml` is only the bootstrap tag (M6), so a whole-directory apply rolls the cluster back to it (and also recreates the Ingress and sets `replicas: 1`). Plans and verification: [10-m6-plan.md](../../docs/avivops/phase-1/10-m6-plan.md) (workload), [11-m7-plan.md](../../docs/avivops/phase-1/11-m7-plan.md) (public HTTPS endpoint) and [12-m8-plan.md](../../docs/avivops/phase-1/12-m8-plan.md) (CI/CD).
 
+**Being replaced:** the [Helm chart](../helm/avivops/README.md) renders the same objects (M15) and takes over in M16, which deletes this directory. Until then these files are what runs; change an object here and in the chart together.
+
 **Operations** (alerts, failures, rotation, renewals): [`docs/avivops/phase-1/runbook.md`](../../docs/avivops/phase-1/runbook.md). Alert policies: [`../monitoring/`](../monitoring/) (M10). Phase 1 is complete (M0–M10).
 
 | File | Object | Notes |
@@ -18,7 +20,7 @@ Plain manifests (architecture D10), applied by [`deploy/deploy.sh`](../deploy.sh
 
 Outside the cluster (created once by hand, M7.1–M7.2): the global static IP `avivops-ip` and the A record `api.avivops.com → 34.117.122.90` in the Cloud DNS zone `avivops-com`. The GitHub App's webhook URL is `https://api.avivops.com/webhooks/github`.
 
-**No secrets here.** Only the names of Secret Manager secrets appear. Values reach the pod as read-only files under `/run/secrets/avivops/` and are read through `AVIVOPS_WEBHOOK_SECRET_FILE`, `AVIVOPS_GITHUB_APP_PRIVATE_KEY_PATH` and `ANTHROPIC_API_KEY_FILE`. `tests/avivops/test_k8s_manifests.py` enforces this and the rest of the policy offline.
+**No secrets here.** Only the names of Secret Manager secrets appear. Values reach the pod as read-only files under `/run/secrets/avivops/` and are read through `AVIVOPS_WEBHOOK_SECRET_FILE`, `AVIVOPS_GITHUB_APP_PRIVATE_KEY_PATH` and `ANTHROPIC_API_KEY_FILE`. `tests/avivops/test_helm_chart.py` enforces this and the rest of the policy offline on the [Helm chart](../helm/avivops/README.md), and `test_chart_equivalence.py` keeps these files equal to it.
 
 ## Prerequisites (once; docs/avivops/phase-1/04-external-setup-checklist.md C1–C9)
 

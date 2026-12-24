@@ -62,7 +62,7 @@ Nothing is stored: no database, no disk writes; GitHub is the source of truth. L
 | [`deploy.yml`](.github/workflows/deploy.yml) | A merge to `main` that changes the code, dependencies, image or `deploy/`; or on demand | CI → keyless Google auth (Workload Identity Federation) → build → smoke test of that exact image → push `:<commit sha12>` → [`deploy/deploy.sh`](deploy/deploy.sh), which **keeps the paused or live state** |
 | [`e2e.yml`](.github/workflows/e2e.yml) | After every successful deploy; or on demand. Never on PRs | Resumes the workload if paused, opens a small docs PR in a sandbox repository, expects one AvivOps comment for the head commit, pushes again and expects the **same** comment updated, cleans up, and pauses again in a separate job that always runs |
 
-Kubernetes manifests are plain YAML in [`deploy/k8s/`](deploy/k8s/README.md). Rollback is `deploy/deploy.sh <earlier image tag>` ([runbook](docs/avivops/phase-1/runbook.md#rollback)).
+Kubernetes manifests are plain YAML in [`deploy/k8s/`](deploy/k8s/README.md). A [Helm chart](deploy/helm/avivops/README.md) that renders the same objects is ready and replaces them in M16. Rollback is `deploy/deploy.sh <earlier image tag>` ([runbook](docs/avivops/phase-1/runbook.md#rollback)).
 
 ## Running costs, pause and resume
 
@@ -200,7 +200,7 @@ flowchart TD
 
 ## Development
 
-- **Tests:** `uv run pytest` runs offline, with no API key and no network: fake LLMs, a scripted agent model, a mock Jev transport, a fake GitHub (`httpx.MockTransport`), and fake `kubectl`/`curl` for the deploy scripts. `uv run ruff check .` lints the whole repository. Both run in `ci.yml`.
+- **Tests:** `uv run pytest` runs offline, with no API key and no network: fake LLMs, a scripted agent model, a mock Jev transport, a fake GitHub (`httpx.MockTransport`), and fake `kubectl`/`curl` for the deploy scripts. The chart tests need Helm 4.3.3 on the `PATH`. `uv run ruff check .` lints the whole repository. Both run in `ci.yml`.
 - **The service locally:** `uv run --env-file .env uvicorn avivops.app:app --port 8000`, with the App's settings in `.env` (see `.env.example`); GitHub reaches it through a smee.io channel ([checklist](docs/avivops/phase-1/04-external-setup-checklist.md#additional-services)). The container runs `python -m avivops`.
 - **The E2E by hand** (paid, against a live workload): [`deploy/k8s/README.md`](deploy/k8s/README.md#e2e-after-every-deploy-m9).
 - **Dependencies:** after changing `pyproject.toml`, regenerate the pinned list with `uv export --no-dev --no-hashes --format requirements.txt --frozen -o requirements.txt`.
