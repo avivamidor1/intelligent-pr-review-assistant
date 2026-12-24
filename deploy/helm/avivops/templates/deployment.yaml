@@ -1,0 +1,107 @@
+# The AvivOps service (M6.4, docs/avivops/phase-1/10-m6-plan.md; architecture D3, D7, D9).
+#
+# Exactly one replica, replaced with Recreate: delivery dedupe and per-PR coalescing live in
+# the process's memory (D3), so two pods must never run at once. Paused (live: false): zero.
+# Secrets arrive only as files from Secret Manager (the CSI volume below); the variables
+# here name those files. No secret value, Secret object or secretKeyRef. JEV_API_KEY and the
+# Langfuse keys are deliberately absent (D13).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: avivops
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: avivops
+spec:
+  replicas: {{ ternary 1 0 .Values.live }}
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: avivops
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: avivops
+    spec:
+      serviceAccountName: avivops
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # Above AVIVOPS_DRAIN_TIMEOUT_S (90 s): running reviews get their drain before SIGKILL.
+      terminationGracePeriodSeconds: 120
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: avivops
+          # The tag is the merge commit's first 12 hex characters, passed by the deploy (D23).
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          env:
+            # Not secret (04-external-setup-checklist.md).
+            - name: AVIVOPS_GITHUB_APP_CLIENT_ID
+              value: {{ .Values.githubAppClientId | quote }}
+            - name: AVIVOPS_ALLOWED_ACCOUNT_IDS
+              value: {{ .Values.allowedAccountIds | quote }}
+            - name: AVIVOPS_LOG_LEVEL
+              value: {{ .Values.logLevel | quote }}
+            # Uvicorn's trusted proxies (M7, decision 3): the Google Front End ranges the load
+            # balancer connects from, and the LB's own IP (avivops-ip), which it appends last to
+            # X-Forwarded-For. Uvicorn then logs the rightmost untrusted entry: the real client,
+            # even if the client sent a forged header. Never "*" (that takes the leftmost entry).
+            - name: FORWARDED_ALLOW_IPS
+              value: {{ .Values.forwardedAllowIps | quote }}
+            # Files from the Secret Manager volume (M6.1).
+            - name: AVIVOPS_WEBHOOK_SECRET_FILE
+              value: /run/secrets/avivops/webhook-secret
+            - name: AVIVOPS_GITHUB_APP_PRIVATE_KEY_PATH
+              value: /run/secrets/avivops/github-app.pem
+            - name: ANTHROPIC_API_KEY_FILE
+              value: /run/secrets/avivops/anthropic-api-key
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          securityContext:
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          # Startup: up to 2 minutes for imports and building the review graph.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: secrets
+              mountPath: /run/secrets/avivops
+              readOnly: true
+      volumes:
+        - name: secrets
+          csi:
+            driver: secrets-store-gke.csi.k8s.io
+            readOnly: true
+            volumeAttributes:
+              secretProviderClass: avivops-secrets

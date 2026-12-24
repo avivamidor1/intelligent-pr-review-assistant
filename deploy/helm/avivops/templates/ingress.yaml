@@ -1,0 +1,37 @@
+{{- if .Values.live }}
+# Public HTTPS entry point (M7.3, docs/avivops/phase-1/11-m7-plan.md;
+# architecture D8). GKE creates a global external Application Load Balancer on the reserved
+# static IP (staticIpName), with the managed certificate and the HTTP redirect.
+#
+# Rendered only while live (D22): it is the only object removed to pause the load balancer,
+# which stops the forwarding-rule charges ($0.025/h). The IP, certificate, BackendConfig and
+# FrontendConfig stay.
+#
+# The class is set by annotation: GKE's managed-certificate docs don't support
+# spec.ingressClassName. Only the host below reaches the app; other hosts (and the
+# bare IP) get GKE's default 404 backend.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: avivops
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: avivops
+  annotations:
+    kubernetes.io/ingress.class: "gce"
+    kubernetes.io/ingress.global-static-ip-name: {{ .Values.staticIpName | quote }}
+    networking.gke.io/managed-certificates: avivops
+    networking.gke.io/v1beta1.FrontendConfig: avivops
+spec:
+  rules:
+    - host: {{ .Values.host | quote }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: avivops
+                port:
+                  name: http
+{{- end }}

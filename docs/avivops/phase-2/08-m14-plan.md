@@ -1,6 +1,6 @@
 # 08 — M14 plan (Step B): Terraform in CI
 
-> Written 2026-12-21 · **Status: approved 2026-12-21, decisions 1–10 as written.** M14.0–M14.7 done 2026-12-22 ([PR 34](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/34)); **M14.8 (the merge, the first CI apply) open**. What differs from the decisions is in the implementation notes.
+> Written 2026-12-21 · **Status: approved 2026-12-21, decisions 1–10 as written.** **Done 2026-12-22** ([PR 34](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/34), merged at `9d77b07`; M14.8's live results are at the end). What differs from the decisions is in the implementation notes.
 > Branch: `avivops/m14-terraform-ci` (from `main` at `bcebee7`).
 > **M14 changes workflows only.** `github-planner` and `github-terraform` authenticate for the first time. The first CI apply must be a no-op. Kept proportionate for a solo project, as M12.0b and M13 were.
 
@@ -198,3 +198,13 @@ The Helm chart and `deploy.sh`'s replacement (M15/M16); app-change gating of the
 ### M14.7: the positive control and the docs (me, 2026-12-22)
 - **Change to decision 7, approved by you:** on each secret the proof now also asks for `secretmanager.secrets.get`, which the planner holds, and requires exactly that one back. Google answers with an empty list for a secret that doesn't exist (S5), so "nothing granted" alone would also have passed for a wrong name. New test: the step's own script runs against a fake `curl` (5 cases). 4 mutations, each caught.
 - Docs: `infra/README.md` (changing production through a PR, the guard, drift, limits), 02 D20 as built, 03, 04 N-3/N-4, README.
+
+### M14.8: the merge (you, then me read-only, 2026-12-22)
+| Run | Result |
+|---|---|
+| [deploy 51043990910](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51043990910) (push, `9d77b07a6b00`) | success. `infra-apply` = `github-terraform`'s first login, at the first try, **no missing role**; plan = **No changes**, so the apply step was skipped and the production state wasn't rewritten (serial 2, 20 resources). Then the app deploy, on the paused path |
+| [e2e 51044693071](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51044693071) (`workflow_run`) | success; `restore` put the pause back: 0 replicas, no load balancer parts, `avivops-ip` `RESERVED` |
+| [drift 51044133615](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51044133615) (dispatched by you) | success, **No changes** |
+
+- **S1 settled:** the login passed the provider's exact condition, so for a local call `job_workflow_ref` is `…/infra.yml@refs/heads/main`.
+- **Still open (S3):** whether Dependabot PRs get an OIDC token. Read "OIDC token available" in the `infra / plan` log of its next PR; #32 needs a rebase to get the new required check. Both outcomes are handled (decision 6).

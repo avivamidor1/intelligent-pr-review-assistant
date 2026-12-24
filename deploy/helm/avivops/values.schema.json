@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AvivOps chart values (docs/avivops/phase-2/09-m15-plan.md decision 3)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "live", "image", "logLevel", "resources", "projectId", "host", "staticIpName",
+    "forwardedAllowIps", "githubAppClientId", "allowedAccountIds", "secrets"
+  ],
+  "properties": {
+    "global": { "type": "object", "description": "Reserved by Helm; unused." },
+    "live": {
+      "type": "boolean",
+      "description": "A string would count as true in the templates and start the load balancer."
+    },
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repository", "tag"],
+      "properties": {
+        "repository": { "type": "string", "pattern": "^[a-z0-9.-]+(/[a-z0-9._-]+)+$" },
+        "tag": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{12}$",
+          "description": "First 12 hex characters of the commit. Pass it with --set-string: --set turns an all-digit tag into a number."
+        }
+      }
+    },
+    "logLevel": { "enum": ["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"] },
+    "resources": { "type": "object", "required": ["requests", "limits"] },
+    "projectId": { "type": "string", "minLength": 1 },
+    "host": { "type": "string", "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)+$" },
+    "staticIpName": { "type": "string", "minLength": 1 },
+    "forwardedAllowIps": {
+      "type": "string",
+      "pattern": "^[0-9./]+(,[0-9./]+)*$",
+      "description": "Comma-separated addresses and ranges, never *."
+    },
+    "githubAppClientId": { "type": "string", "pattern": "^Iv[0-9A-Za-z._-]+$" },
+    "allowedAccountIds": {
+      "type": "string",
+      "pattern": "^[0-9]+(,[0-9]+)*$",
+      "description": "Quoted in YAML: a number would be rendered in scientific notation."
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["webhookSecret", "githubAppPrivateKey", "anthropicApiKey"],
+      "properties": {
+        "webhookSecret": { "$ref": "#/$defs/secretName" },
+        "githubAppPrivateKey": { "$ref": "#/$defs/secretName" },
+        "anthropicApiKey": { "$ref": "#/$defs/secretName" }
+      }
+    }
+  },
+  "$defs": {
+    "secretName": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]+$",
+      "description": "The name of a Secret Manager secret, never its value."
+    }
+  }
+}

@@ -1,0 +1,7 @@
+# The AvivOps workload on GKE (docs/avivops/phase-2/02-architecture.md D21, 09-m15-plan.md).
+# Not published, so the version stays fixed: Git and the image tag identify what is deployed.
+apiVersion: v2
+name: avivops
+description: AvivOps, the GitHub App that reviews pull requests, on GKE Autopilot
+type: application
+version: 1.0.0

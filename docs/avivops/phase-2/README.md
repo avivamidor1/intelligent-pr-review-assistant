@@ -13,6 +13,7 @@
 | [06-m12-plan.md](06-m12-plan.md) | M12: the Terraform bootstrap decisions (WIF pools, state bucket, CI identities and roles), checked against the current docs; what was applied and verified |
 | [07-m13-plan.md](07-m13-plan.md) | M13: the Terraform production stack (20 imports, no resource changes): layout, the cluster draft-and-trim, guards, secrets, alert policies from JSON; what was imported and verified |
 | [08-m14-plan.md](08-m14-plan.md) | M14: Terraform in CI (`infra.yml` plan/apply, the delete/replace guard, `infra` PR check, apply on merge before the deploy, weekly drift); first use of `github-planner` and `github-terraform` |
+| [09-m15-plan.md](09-m15-plan.md) | M15: the Helm chart, offline: layout, values and their schema, the ported policy tests, the equivalence with `deploy/k8s/`, names shared with Terraform |
 
 ---
 
@@ -77,7 +78,7 @@ Same principle as Phase 1: **offline first, then a no-op against the real thing,
 | Tool | Version | Installed with | Pinned where |
 |---|---|---|---|
 | Terraform | **1.17.3** | `brew install hashicorp/tap/terraform` (not in Homebrew core) + `brew pin terraform` | locally (brew); `required_version = "1.17.3"` in both roots (M12/M13); CI setup step (M14) |
-| Helm | **4.3.3** | `brew install helm` + `brew pin helm` | locally (brew); CI (M15) |
+| Helm | **4.3.3** | `brew install helm` + `brew pin helm` | locally (brew); CI's `lint-test` (`azure/setup-helm`, M15); a test keeps the two equal |
 | Google provider `hashicorp/google` | **8.12.0** (latest on 2026-12-18) | `terraform init` | `version = "8.12.0"` (exact) + the committed `.terraform.lock.hcl` (`darwin_arm64`, `linux_amd64`) in `infra/bootstrap` (M12) and `infra/production` (M13) |
 
 Upgrades are a normal PR that moves the local and CI versions together (04 §4).
@@ -91,8 +92,9 @@ Phase 1's docs use "Phase 2" loosely for the later product work in [02-architect
 - ✅ **M11 Baseline & inventory** ([05-m11-plan.md](05-m11-plan.md)): Terraform 1.17.3 and Helm 4.3.3 installed and pinned; every resource in 01 §2 verified read-only (no differences in what exists, 15 settings/records corrected or added); 28 import IDs; **seven open questions for M12 Step B**, all undecided (the WIF pool design among them).
 - ✅ **M12 Terraform bootstrap** ([06-m12-plan.md](06-m12-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra/bootstrap/` applied by you; state in `gs://aviv-517610-tfstate/bootstrap/`; the WIF pool `github`, provider `github-actions` and `github-deployer` imported with no change; new identities `github-terraform` and `github-planner`, each with its own pool and provider (not yet used: M14); D20 amended (CI plans production only). Phase 1's deploy and E2E re-proven through the imported identity (2026-12-20).
 - ✅ **M13 Terraform production stack** ([07-m13-plan.md](07-m13-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra/production/` imported by you with **20 imported, 0 changed** (7 APIs, AR + cleanup policies, the Autopilot cluster, 3 secrets + their IAM, IP, A record, 3 alert policies from the JSON files); state in `gs://aviv-517610-tfstate/production/`; plan empty; no GCP resource modified.
-- 🟨 **M14 Terraform in CI** ([08-m14-plan.md](08-m14-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra.yml` plans production on PRs (required check `infra / plan`) and applies it on merge before the deploy; a guard refuses any delete, replace or forget; `drift.yml` reports weekly. `github-planner` proven on the PR (no changes, no missing role); the merge proves `github-terraform` and the no-op apply.
-- ⬜ M15–M17 not started. Workload paused (image `8aa2ba4769c3`); certificate renewal from 2026-12-29 (expiry 2027-01-28); E2E token expires 2027-03-15.
+- ✅ **M14 Terraform in CI** ([08-m14-plan.md](08-m14-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra.yml` plans production on PRs (required check `infra / plan`) and applies it on merge before the deploy; a guard refuses any delete, replace or forget; `drift.yml` reports weekly. Both identities proven live (no missing role): `github-planner` on the PR, `github-terraform` on the merge, whose plan was *No changes*, so nothing was applied. Open: whether Dependabot PRs get an OIDC token.
+- 🟨 **M15 Helm chart** ([09-m15-plan.md](09-m15-plan.md), [chart README](../../../deploy/helm/avivops/README.md)): `deploy/helm/avivops/` and `values-production.yaml` (`live: false`) render exactly the objects in `deploy/k8s/`; policy, equivalence and cross-layer tests in `lint-test`. Not deployed from until M16. Done when the PR is merged.
+- ⬜ M16–M17 not started. Workload paused (image `9d77b07a6b00`); certificate renewal from 2026-12-29 (expiry 2027-01-28); E2E token expires 2027-03-15.
 
 ## Git and session workflow
 Unchanged from Phase 1: one branch and one PR per milestone (e.g. `avivops/m12-terraform-bootstrap`), one commit per subtask with tests passing, you merge, one new session per milestone, Step B (milestone plan) and Step C (subtask) approvals inside each milestone. Each milestone's Step B plan becomes `05-m11-plan.md`, `06-m12-plan.md`, … in this folder.
