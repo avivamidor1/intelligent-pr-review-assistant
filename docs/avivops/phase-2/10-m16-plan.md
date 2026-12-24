@@ -167,7 +167,7 @@ Free up to the merge; the adoption starts no pod and no load balancer. The merge
 
 ## Risks
 - **The merge's deploy fails after the adoption:** the workload is paused, so nobody notices an outage; way back in decision 2.
-- **`get.helm.sh` is down during `restore`:** the load balancer stays up and the job is red. Run `deploy/workload.sh pause`; `avivops-left-running` fires after 3 hours.
+- **`get.helm.sh` is down during `restore`:** the pause then falls back to `kubectl` and the job is red (*improved in M16.4*). If that fails too: `deploy/workload.sh pause` by hand; `avivops-left-running` fires after 3 hours.
 - **A change in Helm's behaviour:** the version is pinned and tested to be the same locally and in CI.
 
 ## Out of scope
@@ -209,3 +209,10 @@ A throwaway k3s v1.36.6 in Docker (the live cluster's Kubernetes version) with t
 - The query for the last successful run was tried against GitHub: it returns `58e4b46`, the running image. The rest is first proven by the M16 merge.
 - 31 deliberate faults, all caught; 1043 passed, `ruff check .` clean.
 - Until `e2e.yml` changes too (M16.4), an infrastructure-only merge would still start the E2E; both land in the same PR.
+
+### M16.4: `e2e.yml` (me, 2026-12-24)
+- The state comes from `workload.sh declared` at the deployed commit, and the cluster must match it; every job checks out that commit (decision 6).
+- The `state` job looks up the triggering run's `deploy` job: *success* → E2E; *skipped* → the run ends green without cost; anything else, or an API error → red. The query was tried against two real runs.
+- Helm is installed before the resume. In `restore` a failed Helm download isn't fatal: `workload.sh pause` then falls back to `kubectl` and the job is red.
+- `test_workflows.py` now reads the image repository and the App client ID from `values-production.yaml` (planned for M16.5).
+- 19 deliberate faults, all caught; 1056 passed, `ruff check .` clean. The workflow first runs after the M16 merge.

@@ -1,12 +1,14 @@
 # E2E (M9.4, docs/avivops/phase-1/13-m9-plan.md decisions 3, 5–8): prove the deployed service
 # reviews a real PR in the test repository (tests/e2e/run_e2e.py). **Paid**: two simple-path
 # reviews (~$0.02 of Anthropic usage) plus ~10–15 min of load balancer and pod if it was paused.
-# Never on pull requests: after every successful deploy, and on demand.
+# Never on pull requests: after every run of deploy.yml that deployed something, and on demand.
 #
-# It keeps the paused or live state, like deploy.sh:
-#   state    reads the workload (deploy/workload.sh status); only `paused` or `live` go on.
-#   e2e      installs and checks the token (free), resumes if paused (stable-HTTPS wait up to
-#            15 min), then runs the E2E.
+# It keeps the paused or live state that Git declares (M16.4,
+# docs/avivops/phase-2/10-m16-plan.md decision 6; D22). Every job uses the deployed commit:
+#   state    stops here, successfully, if deploy.yml had nothing to deploy. Reads `live` from
+#            values-production.yaml; the cluster must match it.
+#   e2e      installs and checks the token (free), resumes through Helm if paused (stable-HTTPS
+#            wait up to 15 min), then runs the E2E.
 #   restore  if it was paused, pauses again. A separate job with always(), so it also runs when
 #            the e2e job fails, times out or is cancelled.
 # Google access through Workload Identity Federation as github-deployer; the provider admits
@@ -52,39 +54,64 @@ jobs:
     permissions:
       contents: read
       id-token: write # the OIDC token for Workload Identity Federation
+      actions: read # did the triggering run deploy anything?
     outputs:
-      state: ${{ steps.read.outputs.state }}
+      state: ${{ steps.read.outputs.state }} # empty: nothing was deployed, nothing to test
     steps:
+      - name: Was anything deployed?
+        id: deployed
+        env:
+          EVENT: ${{ github.event_name }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+              result=success
+          else
+              result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?per_page=100" --jq '.jobs[] | select(.name == "deploy") | .conclusion')
+          fi
+          case "$result" in
+              success) echo "deployed=true" >>"$GITHUB_OUTPUT" ;;
+              skipped)
+                  echo "nothing was deployed: no E2E"
+                  echo "No E2E: this run of deploy.yml deployed nothing" >>"$GITHUB_STEP_SUMMARY"
+                  ;;
+              *) echo "::error::unexpected result of the deploy job: '${result:-none}'"; exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.deployed.outputs.deployed == 'true'
         with:
           persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }} # the deployed commit
       - name: Authenticate to Google Cloud (WIF through the deploy service account)
+        if: steps.deployed.outputs.deployed == 'true'
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           project_id: ${{ env.PROJECT_ID }}
           workload_identity_provider: ${{ env.WIF_PROVIDER }}
           service_account: ${{ env.DEPLOY_SA }}
       - name: GKE credentials
+        if: steps.deployed.outputs.deployed == 'true'
         uses: google-github-actions/get-gke-credentials@3da1e46a907576cefaa90c484278bb5b259dd395 # v3.0.0
         with:
           cluster_name: ${{ env.CLUSTER }}
           location: ${{ env.REGION }}
           project_id: ${{ env.PROJECT_ID }}
-      - name: Read the workload state
+      - name: Read the declared state and check the cluster
         id: read
+        if: steps.deployed.outputs.deployed == 'true'
         run: |
+          declared=$(deploy/workload.sh declared)
           state=$(deploy/workload.sh status)
-          echo "state=$state" >>"$GITHUB_OUTPUT"
-          case "$state" in
-              paused | live) ;;
-              *) echo "::error::workload is '$state'; the E2E runs only from paused or live"; exit 1 ;;
-          esac
+          [ "$state" = "$declared" ] || { echo "::error::Git says '$declared', the workload is '$state'"; exit 1; }
+          echo "state=$declared" >>"$GITHUB_OUTPUT"
 
   e2e:
     name: e2e
     needs: state
+    if: needs.state.outputs.state != ''
     runs-on: ubuntu-24.04
-    # Rollout (≤ 5 min) + the stable-HTTPS wait (≤ 15 min) + the E2E (≤ 2 × 5 min) + setup.
+    # Rollout (≤ 5 min, and as much again for a rollback) + the stable-HTTPS wait (≤ 15 min) + the E2E (≤ 2 × 5 min) + setup.
     timeout-minutes: 45
     environment: production
     permissions:
@@ -94,11 +121,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }} # the deployed commit
       # Everything that can fail for free goes before the resume, which starts the LB's billing.
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.15" # same uv as the Dockerfile
           enable-cache: true
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        with:
+          version: v4.3.3 # same as HELM_VERSION in tests/avivops/test_helm_chart.py
+          checksum-policy: required
       - name: Install (locked, runtime only)
         run: uv sync --frozen --no-dev
       - name: Token check (free)
@@ -140,6 +172,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }} # the deployed commit
+      # Not fatal: without the right Helm, workload.sh pauses with kubectl (and the job is red).
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+        continue-on-error: true
+        with:
+          version: v4.3.3 # same as HELM_VERSION in tests/avivops/test_helm_chart.py
+          checksum-policy: required
       - name: Authenticate to Google Cloud (WIF through the deploy service account)
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:

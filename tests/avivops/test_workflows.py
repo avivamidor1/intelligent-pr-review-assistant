@@ -22,6 +22,7 @@ from test_helm_chart import _helm
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS_DIR = ROOT / ".github" / "workflows"
 SMOKE_TEST = ROOT / "deploy" / "smoke-test.sh"
+PRODUCTION = yaml.safe_load((ROOT / "deploy" / "helm" / "values-production.yaml").read_text(encoding="utf-8"))
 
 # `owner/repo@<40-hex SHA> # vX.Y.Z`, or a local reusable workflow (`./.github/workflows/…`).
 PINNED_ACTION = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
@@ -370,7 +371,8 @@ OIDC_CALLERS = {
 def test_only_the_expected_jobs_get_an_oidc_token() -> None:
     for name, job_name in OIDC_JOBS_IN_PRODUCTION | OIDC_JOBS_WITHOUT_ENVIRONMENT:
         job = WORKFLOWS[name]["jobs"][job_name]
-        assert job["permissions"] == {"contents": "read", "id-token": "write"}
+        extra = {"actions": "read"} if (name, job_name) == ("e2e.yml", "state") else {}  # M16.4
+        assert job["permissions"] == {"contents": "read", "id-token": "write", **extra}
         if (name, job_name) in OIDC_JOBS_IN_PRODUCTION:
             assert job["environment"] == "production"
         else:
@@ -402,9 +404,7 @@ def test_google_access_is_keyless_through_the_deploy_service_account(deploy: dic
 
 
 def test_the_image_is_ours_and_tagged_with_the_commit(deploy: dict[str, Any]) -> None:
-    manifest = yaml.safe_load((ROOT / "deploy" / "k8s" / "30-deployment.yaml").read_text(encoding="utf-8"))
-    bootstrap = manifest["spec"]["template"]["spec"]["containers"][0]["image"]
-    assert deploy["env"]["IMAGE_REPO"] == bootstrap.rpartition(":")[0]
+    assert deploy["env"]["IMAGE_REPO"] == PRODUCTION["image"]["repository"]
     assert _step(deploy["jobs"]["deploy"], "Image name")["run"].splitlines() == [
         'echo "tag=${GITHUB_SHA::12}" >>"$GITHUB_OUTPUT"',
         'echo "ref=${IMAGE_REPO}:${GITHUB_SHA::12}" >>"$GITHUB_OUTPUT"',
@@ -492,8 +492,7 @@ def test_e2e_targets_production_and_the_test_repository(e2e: dict[str, Any]) -> 
     deploy_env = WORKFLOWS["deploy.yml"]["env"]
     for key in ("PROJECT_ID", "REGION", "CLUSTER", "WIF_PROVIDER", "DEPLOY_SA", "AVIVOPS_URL"):
         assert e2e["env"][key] == deploy_env[key], key
-    manifest = (ROOT / "deploy" / "k8s" / "30-deployment.yaml").read_text(encoding="utf-8")
-    assert f'value: "{e2e["env"]["E2E_APP_CLIENT_ID"]}"' in manifest  # the App the service runs as
+    assert e2e["env"]["E2E_APP_CLIENT_ID"] == PRODUCTION["githubAppClientId"]  # the App the service runs as
     assert e2e["env"]["E2E_REPO"] == "avivamidor1/avivops-sandbox"
 
 
@@ -512,12 +511,92 @@ def test_every_e2e_job_authenticates_keylessly_to_our_cluster(e2e: dict[str, Any
         assert not any("kubectl" in r or "gcloud" in r for r in _runs(job)), name  # only through the scripts
 
 
-def test_the_state_job_only_reads_and_lets_only_paused_or_live_through(e2e: dict[str, Any]) -> None:
+def _state_step(e2e: dict[str, Any], tmp_path: Path, step: str, fakes: dict[str, str], **env: str) -> tuple[int, str, str]:
+    """Run one step of the state job for real, with fake commands; (exit code, GITHUB_OUTPUT, calls)."""
+    for name, body in fakes.items():
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(f'#!/usr/bin/env bash\necho "$*" >>"$LOG"\n{body}\n')
+        path.chmod(0o755)
+    for name in ("log", "out", "summary"):
+        (tmp_path / name).write_text("")
+    done = subprocess.run(
+        ["bash", "-e", "-c", _step(e2e["jobs"]["state"], step)["run"]],
+        cwd=tmp_path,
+        env={
+            "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ['PATH']}",
+            "LOG": str(tmp_path / "log"),
+            "GITHUB_OUTPUT": str(tmp_path / "out"),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary"),
+            "GITHUB_REPOSITORY": "o/r",
+            **env,
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    return done.returncode, (tmp_path / "out").read_text(), (tmp_path / "log").read_text()
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "code", "out"),
+    [("success", 0, "deployed=true\n"), ("skipped", 0, ""), ("failure", 1, ""), ("", 1, "")],
+)
+def test_the_e2e_is_skipped_only_when_the_run_deployed_nothing(
+    e2e: dict[str, Any], tmp_path: Path, conclusion: str, code: int, out: str
+) -> None:
+    result = _state_step(
+        e2e, tmp_path, "Was anything deployed?", {"bin/gh": f"printf '%s' '{conclusion}'"}, EVENT="workflow_run", RUN_ID="42"
+    )
+    assert result[:2] == (code, out)
+    assert "repos/o/r/actions/runs/42/jobs?per_page=100" in result[2]
+    assert 'select(.name == "deploy") | .conclusion' in result[2]
+    assert "deploy" in WORKFLOWS["deploy.yml"]["jobs"] and WORKFLOWS["deploy.yml"]["jobs"]["deploy"]["name"] == "deploy"
+
+
+def test_an_api_error_fails_and_a_manual_e2e_always_runs(e2e: dict[str, Any], tmp_path: Path) -> None:
+    broken = {"bin/gh": "exit 1"}
+    assert _state_step(e2e, tmp_path, "Was anything", broken, EVENT="workflow_run", RUN_ID="42")[:2] == (1, "")
+    assert _state_step(e2e, tmp_path, "Was anything", broken, EVENT="workflow_dispatch", RUN_ID="") == (0, "deployed=true\n", "")
+
+
+@pytest.mark.parametrize(
+    ("declared", "cluster", "code"),
+    [("paused", "paused", 0), ("live", "live", 0), ("paused", "live", 1), ("live", "paused", 1), ("paused", "break", 1)],
+)
+def test_the_state_is_what_git_declares_and_the_cluster_must_match(
+    e2e: dict[str, Any], tmp_path: Path, declared: str, cluster: str, code: int
+) -> None:
+    fake = {"deploy/workload.sh": f'case "$1" in declared) echo {declared} ;; status) echo {cluster} ;; esac'}
+    result = _state_step(e2e, tmp_path, "Read the declared state", fake)
+    assert result == (code, "" if code else f"state={declared}\n", "declared\nstatus\n")  # reads, nothing else
+
+
+def test_an_unreadable_declaration_stops_the_e2e(e2e: dict[str, Any], tmp_path: Path) -> None:
+    code, out, _ = _state_step(e2e, tmp_path, "Read the declared state", {"deploy/workload.sh": "exit 1"})
+    assert code != 0 and out == ""
+
+
+def test_nothing_deployed_skips_every_later_step_and_job(e2e: dict[str, Any]) -> None:
     job = e2e["jobs"]["state"]
     assert job["outputs"] == {"state": "${{ steps.read.outputs.state }}"}
-    run = _step(job, "Read the workload state")["run"]
-    assert "deploy/workload.sh status" in run and "paused | live) ;;" in run and "exit 1" in run
-    assert "resume" not in run and "pause\n" not in run
+    first, *later = job["steps"]
+    assert first["name"] == "Was anything deployed?" and "if" not in first
+    assert later and all(s["if"] == "steps.deployed.outputs.deployed == 'true'" for s in later)
+    assert e2e["jobs"]["e2e"]["if"] == "needs.state.outputs.state != ''"  # restore: only from 'paused'
+
+
+def test_every_e2e_job_uses_the_deployed_commit(e2e: dict[str, Any]) -> None:
+    # On workflow_run a plain checkout takes main's newest commit, not the one deployed.
+    for name, job in e2e["jobs"].items():
+        ref = _step(job, "actions/checkout@")["with"]["ref"]
+        assert ref == "${{ github.event.workflow_run.head_sha || github.sha }}", name
+
+
+def test_a_failed_helm_download_cannot_stop_the_pause(e2e: dict[str, Any]) -> None:
+    # workload.sh then pauses with kubectl; before the resume the same failure must stop the job.
+    assert _step(e2e["jobs"]["restore"], "azure/setup-helm@")["continue-on-error"] is True
+    assert "continue-on-error" not in _step(e2e["jobs"]["e2e"], "azure/setup-helm@")
 
 
 def test_the_e2e_job_resumes_only_from_paused_then_runs_the_runner(e2e: dict[str, Any]) -> None:
@@ -554,13 +633,13 @@ def test_everything_that_can_fail_for_free_runs_before_the_resume(e2e: dict[str,
     steps = e2e["jobs"]["e2e"]["steps"]
     names = [s.get("name") or s["uses"].split("@")[0] for s in steps]
     resume = names.index("Resume (it was paused)")
-    for before in ("astral-sh/setup-uv", "Install (locked, runtime only)", "Token check (free)"):
+    for before in ("astral-sh/setup-uv", "azure/setup-helm", "Install (locked, runtime only)", "Token check (free)"):
         assert names.index(before) < resume, before
     assert names[-1] == "E2E against production (paid)"
 
 
 def test_the_e2e_job_has_room_for_the_whole_wait(e2e: dict[str, Any]) -> None:
-    # rollout 5 + stable-HTTPS wait 15 + two reviews 2 x 5 + setup: under the job's limit.
+    # rollout 5 (+ 5 for a rollback, which then ends the job) + stable-HTTPS wait 15 + two reviews 2 x 5 + setup: under the job's limit.
     assert e2e["jobs"]["e2e"]["timeout-minutes"] >= 5 + 15 + 10 + 5
 
 
