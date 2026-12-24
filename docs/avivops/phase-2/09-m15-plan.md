@@ -141,3 +141,8 @@ Any cluster command, `helm install` or `upgrade`, and the adoption (M16); change
 - `ci.yml`'s `lint-test` gets `azure/setup-helm` v5.1.0, pinned by SHA, with `version: v4.3.3` and `checksum-policy: required`. A workflow test ties that version to `HELM_VERSION` in the chart tests, which also check the local Helm. Dependabot updates the action, not the Helm version.
 - Mutation check in throwaway copies: 31 deliberate faults in the templates, values, schema, `ci.yml` and the version constant; all caught.
 - Until M15.3's equivalence test, no test covers the content of `deploy/k8s/`. Both land in the same PR.
+
+### M15.3: equivalence and shared names (me, 2026-12-24)
+- `tests/avivops/test_chart_equivalence.py`: the live chart, rendered with the manifests' own tag, equals `deploy/k8s/10`–`60` apart from `keep`. It also keeps the Namespace check and the secret-text scan of those files. **M16 deletes this file with `deploy/k8s/`.**
+- `test_helm_chart.py` gains the checks of decision 7, reading Terraform with `test_infra_policy.py`'s helpers. Two limits: the A record is compared by its first label only (the zone's domain isn't in the code), and the IP address in `forwardedAllowIps` stays a fixed value in the test.
+- Mutation check: 23 one-sided edits (chart, manifests, values, Terraform, workflows); all caught.

@@ -11,6 +11,8 @@ docs/avivops/phase-1/11-m7-plan.md ("The manifests (M7.3)") and architecture D8:
 the reserved IP with the managed certificate for one host, the HTTP→HTTPS redirect, the LB
 health check on the probes' path and port, and trusted proxy headers without "*".
 
+Last section (M15.3, decision 7): the names the chart shares with Terraform and the workflows.
+
 Helm is required: without it these tests fail, they never skip.
 """
 
@@ -26,6 +28,7 @@ from typing import Any
 
 import pytest
 import yaml
+from test_infra_policy import PRODUCTION, _attr, _locals, _ref, _resource, _set_local
 
 from avivops.settings import DEFAULT_DRAIN_TIMEOUT_S
 
@@ -77,8 +80,8 @@ def _template(*args: str) -> subprocess.CompletedProcess[str]:
     return _helm("template", "avivops", str(CHART), "-n", NAMESPACE, "-f", str(PRODUCTION_VALUES), *args)
 
 
-def _render(live: bool) -> Objects:
-    result = _template("--set-string", f"image.tag={TAG}", "--set", f"live={str(live).lower()}")
+def _render(live: bool, tag: str = TAG) -> Objects:
+    result = _template("--set-string", f"image.tag={tag}", "--set", f"live={str(live).lower()}")
     assert result.returncode == 0, result.stderr
     docs = [doc for doc in yaml.safe_load_all(result.stdout) if doc]
     objects = {doc["kind"]: doc for doc in docs}
@@ -400,3 +403,73 @@ def test_trusted_proxies_are_google_front_ends_and_our_lb_only(env: dict[str, An
     assert "*" not in trusted  # "*" makes Uvicorn take the leftmost, forgeable entry
     assert set(trusted) == GFE_RANGES | {STATIC_IP}
     assert len(trusted) == len(set(trusted))
+
+
+# --- M15.3: names shared with Terraform and the workflows (decision 7) --------------------------
+#
+# Read from the .tf text, terraform.tfvars and the workflows, so a one-sided rename fails here.
+# Not checkable offline: the IP address in forwardedAllowIps, which Google allocates (04 §6).
+
+
+@pytest.fixture(scope="module")
+def values() -> dict[str, Any]:
+    return yaml.safe_load(PRODUCTION_VALUES.read_text(encoding="utf-8"))
+
+
+@pytest.fixture(scope="module")
+def tfvars() -> dict[str, str]:
+    text = (PRODUCTION / "terraform.tfvars").read_text(encoding="utf-8")
+    return dict(re.findall(r'^(\w+)\s*=\s*"([^"]*)"', text, re.MULTILINE))
+
+
+def _workflow_env(name: str) -> dict[str, str]:
+    return yaml.safe_load((ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8"))["env"]
+
+
+def test_project_matches_terraform(values: dict[str, Any], tfvars: dict[str, str]) -> None:
+    assert values["projectId"] == tfvars["project_id"]
+
+
+def test_static_ip_name_matches_terraform(values: dict[str, Any]) -> None:
+    address = _resource("google_compute_global_address", "avivops", PRODUCTION)
+    assert values["staticIpName"] == _attr(address.body, "name")
+
+
+def test_secret_names_match_terraform(values: dict[str, Any]) -> None:
+    names = list(values["secrets"].values())
+    assert sorted(names) == sorted(_set_local("secrets"))
+
+
+def test_terraform_grants_the_secrets_to_the_pods_service_account(
+    objects: Objects, pod: dict[str, Any], tfvars: dict[str, str]
+) -> None:
+    principal = re.search(r'^\s*workload_principal\s*=\s*"([^"]+)"', _locals(PRODUCTION), re.MULTILINE)
+    assert principal
+    account = objects["ServiceAccount"]["metadata"]
+    assert pod["serviceAccountName"] == account["name"]
+    resolved = principal.group(1).replace("${var.project_id}", tfvars["project_id"])
+    assert resolved.endswith(
+        f"/workloadIdentityPools/{tfvars['project_id']}.svc.id.goog"
+        f"/subject/ns/{account['namespace']}/sa/{account['name']}"
+    )
+
+
+def test_image_repository_matches_terraform_and_the_deploy(values: dict[str, Any], tfvars: dict[str, str]) -> None:
+    registry = _resource("google_artifact_registry_repository", "avivops", PRODUCTION).body
+    assert (_ref(registry, "project"), _ref(registry, "location")) == ("var.project_id", "var.region")
+    repository = values["image"]["repository"]
+    path = f"{tfvars['region']}-docker.pkg.dev/{tfvars['project_id']}/{_attr(registry, 'repository_id')}"
+    assert repository.rpartition("/")[0] == path
+    assert repository == _workflow_env("deploy.yml")["IMAGE_REPO"]
+
+
+def test_host_matches_the_dns_record_and_the_workflows(values: dict[str, Any]) -> None:
+    record = _attr(_resource("google_dns_record_set", "api", PRODUCTION).body, "name")
+    # The zone's domain isn't in the code (a data source), so only the first label is compared.
+    assert record and record.partition(".")[0] == values["host"].partition(".")[0]
+    for workflow in ("deploy.yml", "e2e.yml"):
+        assert _workflow_env(workflow)["AVIVOPS_URL"] == f"https://{values['host']}", workflow
+
+
+def test_client_id_matches_the_app_the_e2e_checks(values: dict[str, Any]) -> None:
+    assert values["githubAppClientId"] == _workflow_env("e2e.yml")["E2E_APP_CLIENT_ID"]
