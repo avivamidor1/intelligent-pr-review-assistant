@@ -142,7 +142,7 @@ M15 can be developed in parallel with M12–M14 (it's offline), but it merges be
 | R1 | `logLevel: INFO → DEBUG` (and back) | Helm values | New revision, rollout, the Deployment's env shows the new value | `helm history`, `kubectl get deploy -o yaml`, DEBUG lines in Cloud Logging |
 | R2 | `live: false → true`, later `→ false` | Helm values | LB created, HTTPS stable; later Ingress gone, 0 pods, certificate kept | `workload.sh status`, `gcloud compute forwarding-rules list`, `ssl-certificates list` |
 | R3 | A code change | App | New image `:<sha12>` deployed; E2E green | as Phase 1 |
-| R4 | A deliberately broken value while live (e.g. a readiness path that 404s) | Helm | Rollout fails, `--rollback-on-failure` restores the last revision, workflow red, service keeps answering | `helm history` (failed + rollback), HTTPS 200 throughout |
+| R4 | A deliberately broken value while live (e.g. a readiness path that 404s) | Helm | Rollout fails, `--rollback-on-failure` restores the last revision, workflow red. **The service is down from the start of the rollout until the rollback is Ready** (up to the 5-minute timeout, then the pod start): `Recreate` stops the old pod first (*corrected in M16.2*) | `helm history` (failed + rollback), HTTPS 200 again afterwards |
 | R5 | AR cleanup `keepCount 10 → 15` | Terraform, in place | Plan "1 to change", apply on merge | `gcloud artifacts repositories describe` |
 | R6 | `avivops-left-running` threshold 3 h → 4 h (in the JSON) | Terraform, in place | Policy updated, same ID | `gcloud monitoring policies describe` |
 | R7 | A new resource: cluster maintenance window (or a resource label) | Terraform, add/in place | Applied on merge | `gcloud container clusters describe` |

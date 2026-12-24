@@ -58,7 +58,7 @@ Run right before the merge, with the PR green and no workflow running or queued.
 
 | Step | What | Changes the cluster? |
 |---|---|---|
-| 1 | Record each object's UID, generation, annotations and field owners, and the certificate's name | no |
+| 1 | Record each object's UID, `spec`, generation, annotations and field owners, the ReplicaSets, and the certificate's name | no |
 | 2 | Read the running tag from the cluster; server-side diff of the chart: only `keep` may appear | no |
 | 3 | **Move ownership from kubectl to Helm:** `helm template … \| kubectl apply --server-side --field-manager=helm -f -`. kubectl's own migration, meant for this. It also removes the old `last-applied` annotation | metadata only |
 | 4 | Check that `kubectl-client-side-apply` owns nothing, and that a diff with **another** tag no longer conflicts (F4) | no |
@@ -67,7 +67,7 @@ Run right before the merge, with the PR green and no workflow running or queued.
 | 7 | Compare with step 1 | no |
 
 - **`--take-ownership` instead of labelling by hand** (a change from D21): Helm adds the same label and two annotations itself, as their owner. The check it skips protects against taking over another release's objects; here step 2 lists all seven. *Alternative:* `kubectl label` and `annotate`, seven objects each, leaving kubectl as an extra owner.
-- **Proof that nothing was recreated:** same UID and creation time for all seven; same generation (Deployment 49, certificate 3, the two configs 1, or the values from step 1 if a deploy ran since); the Service's NEG and BackendConfig annotations identical; the same Google certificate, `ACTIVE`, same expiry; 0 pods; no forwarding rules.
+- **Proof that nothing was recreated:** same UID and creation time for all seven; the same `spec`, field by field; the same ReplicaSets and Deployment revision; the same generation for everything but the Deployment, whose generation also rises when only its annotations change (*corrected in M16.2*); the Service's NEG and BackendConfig annotations identical; the same Google certificate, `ACTIVE`, same expiry; 0 pods; no forwarding rules.
 
 **The way back**
 
@@ -183,3 +183,21 @@ Setting `live: true` and the change matrix (M17); the uv update; new IAM roles; 
 - `declared` accepts only one top-level `live: true` or `live: false` (a comment may follow); `live: yes`, `"true"` or two lines are errors, before any cluster call.
 - Tests use a fake `helm`, and check that every flag used exists in the pinned Helm's `upgrade --help`. 26 deliberate faults, all caught; 1007 passed, `ruff check .` clean.
 - Tried live, reads only: `status`, `declared` and `verify` (paused, as declared). `resume` and `pause` need the release, so they are first run in the rehearsal (M16.2). Until the adoption, an emergency pause uses `main`'s version of the script.
+
+### M16.2: the rehearsal (me, 2026-12-24)
+A throwaway k3s v1.36.6 in Docker (the live cluster's Kubernetes version) with the four CRDs copied from it, its own kubeconfig, and the branch's real scripts, manifests and chart. Only the pod was changed: no secrets volume, a stand-in web server, a short grace period. Container and image removed afterwards.
+
+| Tried | Result |
+|---|---|
+| Adoption without step 3 (F4) | The adoption passes; the next deploy fails with the same conflict as the live dry run |
+| The way back: delete the release Secrets, run `deploy.sh` | Works; the leftover Helm labels don't disturb it |
+| The adoption, steps 1–7 | Same UIDs and `spec`; `kubectl-client-side-apply` owns nothing after step 3; a new tag no longer conflicts |
+| Paused deploy; drift (`kubectl scale`); a variable dropped from the chart (F5) | Deployed; put back to 0; the variable is gone from the object |
+| Live deploy of a missing image | Not Ready within the timeout → rolled back to the previous image, exit 1 |
+| `live: true` → `false` with a slow Ingress deletion (F7) | Helm returns at once; `verify` waits until the Ingress is gone |
+| `resume`, `pause` | Work against a real release. A failing `resume` ends paused |
+| `helm` killed during an upgrade (F8) | Release `pending-upgrade`; `pause` falls back to `kubectl`, ends paused, exits 1; a deploy is refused until `helm rollback` to the last `deployed` revision, then works |
+| First install failing with `--rollback-on-failure` (F6) | **Everything deleted except the certificate.** The flag stays out of the adoption |
+
+- **Two corrections:** the Deployment's generation can't prove "nothing changed" (decision 2), and a failed live deploy means an outage until the rollback (03, R4). The commands themselves needed no change.
+- **Not covered by a local cluster:** Google IAM, the load balancer, Autopilot's changes to the pod, and the secrets volume.
