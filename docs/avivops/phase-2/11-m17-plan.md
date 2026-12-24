@@ -192,3 +192,9 @@ Product changes; new IAM roles; a staging environment; `helm uninstall`; replaci
 - `lint-test` and `image` are green, so only the plan sees the problem. GitHub shows the PR as blocked.
 - **Which lock acted:** `prevent_destroy` failed the plan, so the plan guard behind it was skipped. The guard itself refuses replacements in the offline tests; it hasn't had to in CI.
 - The public log was searched for certificates, email addresses and notification channels: none.
+- You closed #41 unmerged and deleted its branch; the address is unchanged (`RESERVED`, no description).
+
+### M17.5 — A manual change in the console (R9)
+- Baseline: the last production plan (deploy 51664155511, after #40) said *No changes*. On 2026-12-24 at 22:00 UTC you changed the *Description* of the Artifact Registry repository `avivops` in the console, to *Changed by hand (R9)*.
+- [drift 51674593796](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51674593796), started by hand: **red** at *Drift verdict* (*production differs from main*). It names only `google_artifact_registry_repository.avivops`, *1 to change*: the description, back to `AvivOps service images`. It applied nothing: the edited text is still live.
+- **Still open:** PR E's merge must put the description back, and a *drift* run after it must be green. The weekly schedule itself wasn't used here (your choice: by hand instead of Sunday/Monday); its first scheduled run after this is Monday 2026-12-28, 06:17 UTC.
