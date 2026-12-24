@@ -186,3 +186,9 @@ Product changes; new IAM roles; a staging environment; `helm uninstall`; replaci
 
 - **The fix's own merge** (#40, `4ee32bdc5d6f`): [deploy 51664155511](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51664155511) passed at the first attempt, again with the node pool there. Base `3cc42541f988` (*success*); *infra changed: yes*, *app changed: no*; the plan said *No changes*; deploy and E2E skipped ([e2e 51664295348](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51664295348)); release still at revision 10, paused.
 - **Not tested yet:** an apply while the workload is live (PR H).
+
+### M17.4 — A forbidden change (R8, PR D)
+- Draft [#41](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/41), *DO NOT MERGE*, 2026-12-24: one line, a `description` on `google_compute_global_address.avivops`. **Refused.** In [ci 51664990685](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51664990685) the check `infra / plan` is red at *Plan production*: *must be replaced*, *1 to add, 0 to change, 1 to destroy*, then *Instance cannot be destroyed* (`prevent_destroy`).
+- `lint-test` and `image` are green, so only the plan sees the problem. GitHub shows the PR as blocked.
+- **Which lock acted:** `prevent_destroy` failed the plan, so the plan guard behind it was skipped. The guard itself refuses replacements in the offline tests; it hasn't had to in CI.
+- The public log was searched for certificates, email addresses and notification channels: none.
