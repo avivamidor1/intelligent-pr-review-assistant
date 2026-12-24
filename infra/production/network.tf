@@ -7,6 +7,7 @@ resource "google_compute_global_address" "avivops" {
   name         = "avivops-ip"
   address_type = "EXTERNAL"
   ip_version   = "IPV4"
+  description  = "AvivOps public address"
 
   # The address itself is allocated by Google and only read. Losing it would mean a new address,
   # a DNS change and a new FORWARDED_ALLOW_IPS value.
