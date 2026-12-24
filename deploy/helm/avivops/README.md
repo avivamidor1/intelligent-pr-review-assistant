@@ -36,7 +36,7 @@ Add `--set live=true` to see the live rendering. CI runs the same tests in `lint
 
 ## Deploy
 
-A merge that changes the code, the image files, the chart, its values, the deploy scripts or `deploy.yml` ([`deploy/changed.sh`](../../changed.sh)) runs [`deploy.yml`](../../../.github/workflows/deploy.yml): CI → keyless Google login → build → smoke test → push `:<commit sha12>` → `helm upgrade` → [`deploy/workload.sh verify`](../../workload.sh). Changes are compared with the last *successful* run, so nothing a failed run left behind is forgotten. *Actions → deploy → Run workflow* always deploys `main`.
+A merge that changes the code, the image files, the chart, its values, the deploy scripts or `deploy.yml` ([`deploy/changed.sh`](../../changed.sh)) runs [`deploy.yml`](../../../.github/workflows/deploy.yml): CI → keyless Google login → build → smoke test → push `:<commit sha12>` → `helm upgrade` → [`deploy/workload.sh verify`](../../workload.sh). Changes are compared with the last run; if that one failed or was replaced, everything is applied and deployed, so nothing it left behind is forgotten, even after a revert. *Actions → deploy → Run workflow* always deploys `main`.
 
 | Git says | The deploy does |
 |---|---|
@@ -68,7 +68,7 @@ deploy/workload.sh resume
 
 The cluster fee is covered by the GKE free tier while this is the billing account's only cluster. While paused, the IP, DNS record, certificate, BackendConfig and FrontendConfig stay, so a resume needs no DNS change and no new certificate. Webhooks sent while paused are lost; redeliver them from the App's *Advanced → Recent Deliveries*, or push again.
 
-**Certificate:** it lasts 45 days and renews from about 30 days before its expiry, only while the load balancer is up. If it ever expired and doesn't recover within ~90 minutes of being live: `kubectl -n avivops delete managedcertificate avivops`, then run the deploy workflow, which creates it again.
+**Certificate:** it lasts 45 days and renews from about 15 days before its expiry, only while the load balancer is up. If it ever expired and doesn't recover within ~90 minutes of being live: `kubectl -n avivops delete managedcertificate avivops`, then run the deploy workflow, which creates it again.
 
 ## E2E after every deploy
 

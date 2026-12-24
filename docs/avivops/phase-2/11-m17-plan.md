@@ -150,3 +150,13 @@ Each code subtask: tests and ruff, one commit, a short report, then I wait for y
 
 ## Out of scope
 Product changes; new IAM roles; a staging environment; `helm uninstall`; replacing or deleting any resource; renewing the E2E token (a runbook item).
+
+---
+
+## Results
+
+### M17.1 — Decision 3 and the renewal date (2026-12-24)
+- `changes` in `deploy.yml` now asks for the last *completed* run. If it succeeded, its commit is the base, as before. If it failed, was cancelled or doesn't exist, the base is empty, which both `changed.sh` already count as changed. **Simpler than planned:** one API call instead of two, with the same result.
+- **Checked:** the step ran locally with the real `gh` and the real scripts (last run `2b00489`, *success*; this branch: nothing to apply or deploy at that point). In a scratch clone, a break and its revert: after a failed run → apply and deploy; after a successful run → neither. Not yet seen in GitHub Actions: PR A's merge runs the new query, and PR H is the first real revert.
+- **To remember for PR C:** the skip is only proven if the run before it (PR B's) succeeded.
+- The renewal date is corrected in the runbook, the chart README and 04. The old date also stands in 03 (the diagram), the phase-2 README (Q3 and the session rule) and the phase-1 README; PR J corrects those. Finished milestone plans stay as written.

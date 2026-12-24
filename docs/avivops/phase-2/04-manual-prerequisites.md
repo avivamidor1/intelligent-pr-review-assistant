@@ -44,7 +44,7 @@ An item stays manual for one of four reasons:
 
 | When | Item | Phase 2 change |
 |---|---|---|
-| From 2026-12-29, before 2027-01-28 (and every ~45 days while the LB is used this way) | Certificate renewal needs the LB up for a while | Done by PR: `live: true`, then `live: false` (no CLI) |
+| From about 2027-01-13 (15 days before expiry), before 2027-01-28, and then in the last 15 days of every 45-day certificate | Certificate renewal needs the LB up for a while | Done by PR: `live: true`, then `live: false` (no CLI) |
 | Before 2027-03-15 | Renew the E2E token (checklist G8) | Unchanged |
 | On rotation | New secret value → new version → restart (`kubectl rollout restart` or a deploy) | Unchanged |
 | Rarely | Bootstrap changes (a new CI identity, a role change) | Applied by you (N-2) |

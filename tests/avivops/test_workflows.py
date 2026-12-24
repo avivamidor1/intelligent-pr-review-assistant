@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import re
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -304,7 +305,7 @@ def _compare(deploy: dict[str, Any], tmp_path: Path, event: str, **answers: str)
     """Run the comparison step for real, with a fake `gh` and fake changed.sh scripts."""
     fake = '#!/usr/bin/env bash\necho "{0} $*" >>"$LOG"\n{1}\n'
     for name, body in (
-        ("bin/gh", 'printf "%s" "${BASE-}"; exit "${GH_RC:-0}"'),
+        ("bin/gh", 'printf "%s" "${LAST-}"; exit "${GH_RC:-0}"'),
         ("infra/changed.sh", 'exit "${INFRA_RC:-0}"'),
         ("deploy/changed.sh", 'exit "${APP_RC:-0}"'),
     ):
@@ -332,25 +333,56 @@ def _compare(deploy: dict[str, Any], tmp_path: Path, event: str, **answers: str)
     ("infra_rc", "app_rc", "expected"),
     [("0", "1", "infra=true\napp=false\n"), ("1", "0", "infra=false\napp=true\n"), ("1", "1", "infra=false\napp=false\n")],
 )
-def test_changes_compare_with_the_last_successful_run(
+def test_changes_compare_with_the_last_run_if_it_succeeded(
     deploy: dict[str, Any], tmp_path: Path, infra_rc: str, app_rc: str, expected: str
 ) -> None:
-    code, out, calls = _compare(deploy, tmp_path, "push", BASE="basesha", INFRA_RC=infra_rc, APP_RC=app_rc)
+    code, out, calls = _compare(deploy, tmp_path, "push", LAST="success basesha", INFRA_RC=infra_rc, APP_RC=app_rc)
     assert (code, out) == (0, expected)
-    assert "repos/o/r/actions/workflows/deploy.yml/runs?branch=main&status=success&per_page=1" in calls[0]
+    assert "repos/o/r/actions/workflows/deploy.yml/runs?branch=main&status=completed&per_page=1" in calls[0]
     assert calls[1:] == ["infra/changed.sh basesha headsha", "deploy/changed.sh basesha headsha"]
 
 
-def test_without_an_earlier_run_the_base_is_empty(deploy: dict[str, Any], tmp_path: Path) -> None:
-    _, _, calls = _compare(deploy, tmp_path, "push", BASE="")
+@pytest.mark.parametrize("last", ["failure badsha", "cancelled badsha", "timed_out badsha", "null null", ""])
+def test_after_a_run_that_did_not_succeed_everything_counts_as_changed(
+    deploy: dict[str, Any], tmp_path: Path, last: str
+) -> None:
+    # 11-m17-plan.md decision 3: a revert makes the files equal to the last successful run's again,
+    # while production may still have what the failed run applied. "null null": no earlier run.
+    _, _, calls = _compare(deploy, tmp_path, "push", LAST=last)
     assert calls[1:] == ["infra/changed.sh  headsha", "deploy/changed.sh  headsha"]  # "" → both say "changed"
+
+
+@pytest.mark.parametrize("script", ["infra/changed.sh", "deploy/changed.sh"])
+def test_an_empty_base_counts_as_changed_in_the_real_scripts(script: str) -> None:
+    done = subprocess.run([ROOT / script, "", "HEAD"], cwd=ROOT, capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0 and "changed: yes" in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("runs", "expected"),
+    [
+        ('[{"conclusion": "success", "head_sha": "abc"}]', "success abc"),
+        ('[{"conclusion": "failure", "head_sha": "abc"}]', "failure abc"),
+        ("[]", "null null"),
+    ],
+)
+def test_the_query_reads_the_last_runs_conclusion_and_commit(deploy: dict[str, Any], runs: str, expected: str) -> None:
+    # `gh --jq` runs gojq; the same expression in jq, which prints a string raw with -r.
+    if shutil.which("jq") is None:
+        pytest.skip("jq isn't installed")
+    found = re.search(r"--jq '([^']+)'", _step(deploy["jobs"]["changes"], "What changed")["run"])
+    assert found
+    done = subprocess.run(
+        ["jq", "-r", found[1]], input=f'{{"workflow_runs": {runs}}}', capture_output=True, text=True, timeout=30
+    )
+    assert done.stdout.strip() == expected
 
 
 @pytest.mark.parametrize("broken", [{"GH_RC": "1"}, {"INFRA_RC": "2"}, {"APP_RC": "2"}])
 def test_an_error_while_comparing_fails_and_never_reads_as_no_change(
     deploy: dict[str, Any], tmp_path: Path, broken: dict[str, str]
 ) -> None:
-    code, out, _ = _compare(deploy, tmp_path, "push", BASE="basesha", **broken)
+    code, out, _ = _compare(deploy, tmp_path, "push", LAST="success basesha", **broken)
     assert code != 0 and out == ""
 
 
