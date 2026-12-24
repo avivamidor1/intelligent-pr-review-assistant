@@ -16,6 +16,13 @@ resource "google_container_cluster" "avivops" {
     channel = "REGULAR"
   }
 
+  # Upgrades happen at night (M17, R7): 01:00-05:00 UTC every day. A daily window lasts 4 hours.
+  maintenance_policy {
+    daily_maintenance_window {
+      start_time = "01:00"
+    }
+  }
+
   # The Secret Manager CSI add-on that mounts the service's secrets.
   secret_manager_config {
     enabled = true
