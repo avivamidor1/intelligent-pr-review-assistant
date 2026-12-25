@@ -213,3 +213,13 @@ Product changes; new IAM roles; a staging environment; `helm uninstall`; replaci
 
 - `DEBUG` stays until PR F puts `INFO` back. While paused nothing runs, so nothing is logged.
 - **R9 is complete:** the second *drift* run, [51682195392](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51682195392) on `2cdfd3cd2343` (22:56 UTC), is green: *No changes*. Both runs were started by hand; the weekly schedule itself hasn't fired yet (first time Monday 2026-12-28, 06:17 UTC).
+
+### M17.7, first part — The docs that don't need the live window (2026-12-25)
+Written early, at your request; PR J still opens after the window.
+- **Runbook:** new sections on infrastructure and adding a secret; deploy, rollback, pause and resume rewritten; the certificate is now a recurring task. READMEs, 03 and 04 updated, and the old renewal date corrected.
+- **Found on the way: a PR that adds a new secret can't pass `infra / plan`.** The planner's permission check covers every declared secret, and Google answers with an empty list for one that doesn't exist. The tests also tie Terraform, the workflow and the chart to the same list, so it can't be split. 04 (N-6) said to add the value *after* the merge, which can't work. The runbook now has you create the secret first and the PR import it. **Checked offline only:** in a scratch copy `terraform validate` passed, and in the chart and infrastructure tests only those that list the secrets by name failed, as they should.
+- **PR J starts the deploy workflow after all**, because it changes `infra/README.md`: a plan with *No changes*, no deploy, no E2E, no cost.
+
+**Left for the end of M17.7:**
+1. The two gaps in the runbook, marked `TODO(M17.6`: R4's measured outage, and the renewal with its new dates.
+2. "Complete" in the phase-2 README, 03 and `docs/PLAN.md` §16, once it is true.

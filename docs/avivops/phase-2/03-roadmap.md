@@ -16,7 +16,7 @@ flowchart LR
     M16 --> M17[M17 Representative changes, runbook, docs]
     X1{{You: install Terraform + Helm}} --> M11
     X2{{You: apply bootstrap locally}} --> M12
-    X3{{Live window: cert renewal from 2026-12-29}} -.-> M17
+    X3{{Live window: cert renewal from 2027-01-13}} -.-> M17
 ```
 
 | # | Milestone | Status | Changes the live system? |
@@ -27,7 +27,7 @@ flowchart LR
 | M14 | Terraform in CI | ✅ 2026-12-22 | Workflows; the first CI apply is a no-op |
 | M15 | Helm chart (offline) | ✅ 2026-12-24 | No |
 | M16 | Helm in CI | ✅ 2026-12-24 | Yes: Helm adopts the workload; deploys go through Helm |
-| M17 | Representative changes, runbook, docs | ⬜ | Yes: the test matrix, each through a PR |
+| M17 | Representative changes, runbook, docs | 🟨 | Yes: the test matrix, each through a PR |
 
 M15 can be developed in parallel with M12–M14 (it's offline), but it merges before M16 and nothing in M15 touches the cluster.
 
@@ -137,6 +137,8 @@ M15 can be developed in parallel with M12–M14 (it's offline), but it merges be
 - **Dependencies:** M16. Best scheduled in the certificate-renewal live window (README Q3).
 
 ### Representative change matrix
+
+> As planned in Step A. What was really done (R4, R7, R8 and R9 were adjusted) and the evidence: [11-m17-plan.md](11-m17-plan.md#results).
 
 | # | Change (only in Git) | Layer | Expected result | Evidence |
 |---|---|---|---|---|

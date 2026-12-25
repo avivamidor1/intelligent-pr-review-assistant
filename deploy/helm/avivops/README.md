@@ -41,7 +41,7 @@ A merge that changes the code, the image files, the chart, its values, the deplo
 | Git says | The deploy does |
 |---|---|
 | `live: false` | Updates the objects; starts no pod. The smoke test and the E2E prove the image |
-| `live: true` | Restarts the pod on the new image (`Recreate`: webhooks in that window get a 502), then waits until HTTPS is stable. If the pod isn't Ready within 5 minutes, Helm goes back to the previous revision and the run is red; **the service is down until then** |
+| `live: true` | Restarts the pod on the new image (`Recreate`: webhooks in that window get a 502), then waits until HTTPS is stable. If the pod isn't Ready within 5 minutes, Helm goes back to the previous revision and the run is red; **the service is down until then** ([what to do](../../../docs/avivops/phase-1/runbook.md#failed-deploy)) |
 
 ## Pause and resume
 
@@ -68,7 +68,7 @@ deploy/workload.sh resume
 
 The cluster fee is covered by the GKE free tier while this is the billing account's only cluster. While paused, the IP, DNS record, certificate, BackendConfig and FrontendConfig stay, so a resume needs no DNS change and no new certificate. Webhooks sent while paused are lost; redeliver them from the App's *Advanced → Recent Deliveries*, or push again.
 
-**Certificate:** it lasts 45 days and renews from about 15 days before its expiry, only while the load balancer is up. If it ever expired and doesn't recover within ~90 minutes of being live: `kubectl -n avivops delete managedcertificate avivops`, then run the deploy workflow, which creates it again.
+**Certificate:** it lasts 45 days and renews from about 15 days before its expiry, only while the load balancer is up, so it needs a [live window](../../../docs/avivops/phase-1/runbook.md#certificate-renewal) about every 45 days. If it ever expired and doesn't recover within ~90 minutes of being live: `kubectl -n avivops delete managedcertificate avivops`, then run the deploy workflow, which creates it again.
 
 ## E2E after every deploy
 
