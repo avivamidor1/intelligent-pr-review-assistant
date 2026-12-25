@@ -212,4 +212,4 @@ Product changes; new IAM roles; a staging environment; `helm uninstall`; replaci
 | Afterwards | release revisions 11 (deploy), 12 (resume), 13 (pause, `deployed`); paused, no forwarding rules |
 
 - `DEBUG` stays until PR F puts `INFO` back. While paused nothing runs, so nothing is logged.
-- **Still open for R9:** a green *drift* run after this merge.
+- **R9 is complete:** the second *drift* run, [51682195392](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/51682195392) on `2cdfd3cd2343` (22:56 UTC), is green: *No changes*. Both runs were started by hand; the weekly schedule itself hasn't fired yet (first time Monday 2026-12-28, 06:17 UTC).
