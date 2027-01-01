@@ -3,7 +3,7 @@
 # only, no secret values.
 
 # The paused/live switch. Resuming for a demo or the certificate renewal is a PR setting true.
-live: true
+live: false
 
 image:
   repository: us-central1-docker.pkg.dev/aviv-517610/avivops/avivops
