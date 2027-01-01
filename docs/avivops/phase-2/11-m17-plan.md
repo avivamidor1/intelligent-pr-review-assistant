@@ -248,3 +248,21 @@ Written early, at your request; PR J still opens after the window.
 | **R2**, first half | 1 pod, the Ingress, two forwarding rules (80, 443) on the reserved address; `/healthz` 200, unsigned webhook 401, `http://` 308; the same certificate |
 | **R1**, back | `AVIVOPS_LOG_LEVEL=INFO`; no DEBUG lines |
 | E2E while live | [e2e 53205631131](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/53205631131) passed in about a minute, two reviews, both `full`; `restore` skipped, still live |
+
+#### PR G — The broken value (R4)
+[#46](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/46), merged as `7694eba58f14` on 2027-01-01 at 22:27 UTC. `/healthz` was requested every 5 seconds from outside.
+
+| Time (UTC) | What happened |
+|---|---|
+| 22:28:55 | Helm starts revision 21; `Recreate` stops the good pod |
+| 22:29:02 | First 502: **the outage starts** |
+| 22:29:22 | First crash: *AVIVOPS_ALLOWED_ACCOUNT_IDS must be comma-separated positive integers*; six starts in all, each one failed |
+| 22:29:52 | `avivops-error-logged` opens |
+| 22:33:58 | Helm's 5-minute timeout: revision 21 `failed`, revision 22 *Rollback to 20* |
+| 22:34:09 | `avivops-container-restarts` opens |
+| 22:34:22 | First 200: **down for 5 min 20 s**, 502 throughout |
+
+- [deploy 53209321350](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/53209321350) is red: *release avivops failed, and has been rolled back*. The E2E run was skipped. The old image and the correct value were back without anyone acting.
+- **Shorter than planned** (≈ 7–8 min): the good pod was Ready in seconds, not 2¼ minutes, as its node and the load balancer were still there.
+- CI was green on the PR, as expected (F4): only the running service can refuse this value.
+- `main` declared the broken value for 55 minutes, until PR H: the revert was first thought merged when it hadn't been created. Nothing deployed in between, so there was no second outage. After a revert, check that the PR says *Merged*.

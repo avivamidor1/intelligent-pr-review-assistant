@@ -71,7 +71,7 @@ Don't pause or resume while a `deploy` or `e2e` run is in progress. Webhooks sen
 3. Merge the revert, or a fix.
 4. [Redeliver](#redelivering-webhooks) the webhooks that got a 502.
 
-> **TODO(M17.6, R4):** the measured outage (planned: ≈ 7–8 min), which alert emails came, and what `helm history` showed.
+**Measured on 2027-01-01** (a bad setting, merged on purpose): down for 5 min 20 s, with 502 on every request: Helm's 5 minutes, then the good pod was back in under half a minute. `helm history` showed the bad revision as `failed`, then *Rollback to 20* as `deployed`. `avivops-error-logged` opened after 50 s; `avivops-container-restarts` only after 5 minutes, when the service was coming back. So the first email means it is probably still down. The cause is in the [error logs](#reading-logs) (*Application startup failed*, and the line above it).
 
 ## Infrastructure (Terraform)
 
