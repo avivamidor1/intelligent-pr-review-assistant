@@ -21,7 +21,7 @@ forwardedAllowIps: "35.191.0.0/16,130.211.0.0/22,34.117.122.90"
 
 # Not secret. Keep the quotes: an unquoted number would be rendered as 2.44e+08.
 githubAppClientId: "Iv23linHMZIiCHxJJEho"
-allowedAccountIds: "244378688"
+allowedAccountIds: "0"
 
 # Names in Secret Manager (infra/production/secrets.tf), never values.
 secrets:
