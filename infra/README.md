@@ -69,7 +69,7 @@ What counts as an infrastructure change is one list, [`changed.sh`](changed.sh):
 
 - **The secrets' label `app: avivops` is not managed** (M13.3): declaring it after an import plans an in-place update (labels are non-authoritative, and an import leaves them empty in state). Managing it later is a small PR whose plan shows that one-time update.
 - **`prevent_destroy` doesn't cover a removed block** (it leaves with the block); the plan guard refuses it, on the PR and before the apply.
-- **Dependabot and fork PRs may get no OIDC token** (GitHub's docs don't say). Then only the plan is skipped, with a notice; the merge plans again, with the guard. Any other run without a token fails.
+- **Fork PRs may get no OIDC token** (GitHub's docs don't say; Dependabot's do, seen in M17). Then only the plan is skipped, with a notice; the merge plans again, with the guard. Any other run without a token fails.
 - **Project Owners and Editors can reach the state** through the bucket's default convenience bindings, and any Editor can act as the CI service accounts (`iam.serviceAccounts.actAs`), including the Compute Engine default SA (`roles/editor`). The state holds no secret values. Root fix (outside Phase 2): replace that SA's `roles/editor` (06, 5b).
 - **CI can't create a new cluster or Artifact Registry repository** (no `actAs` on the node SA; the AR role is on the existing repository only). A rebuild adds what's needed in a bootstrap PR or applies production locally.
 - **Rebuild order** ([04 §6](../docs/avivops/phase-2/04-manual-prerequisites.md#6-rebuild-from-nothing-for-reference)): enable `cloudresourcemanager`; apply bootstrap (its repository-level grants fail until the repository exists); apply production; **re-apply bootstrap**.

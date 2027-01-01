@@ -223,3 +223,10 @@ Written early, at your request; PR J still opens after the window.
 **Left for the end of M17.7:**
 1. The two gaps in the runbook, marked `TODO(M17.6`: R4's measured outage, and the renewal with its new dates.
 2. "Complete" in the phase-2 README, 03 and `docs/PLAN.md` §16, once it is true.
+
+### Before the live window (checked 2027-01-01, read-only)
+- **The weekly drift schedule works:** its first scheduled run since M17.5, [52340988376](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/52340988376) on Monday 2026-12-28, is green (*No changes*). GitHub started it at 16:50 UTC, not 06:17: scheduled runs can be late.
+- **Dependabot PRs get an OIDC token** (08, S3: closed): #43 was planned like any other PR.
+- Unchanged since PR E: release revision 13 `deployed`, paused, image `2cdfd3cd2343`, no forwarding rules; certificate `ACTIVE`, still expiring 2027-01-28; the three alert policies enabled.
+- PR F's and PR G's values pass the chart's schema and render as planned (1 replica and the Ingress; `INFO`; G with `"0"`).
+- Two Dependabot PRs are open and green: #43 (`google-github-actions/auth` 3.1.0) and #44 (the Python base image). Each merge is a full deploy with an E2E, so they go in before 2027-01-14 or wait until after PR I.
