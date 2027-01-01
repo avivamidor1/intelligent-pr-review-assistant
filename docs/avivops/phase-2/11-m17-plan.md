@@ -238,3 +238,13 @@ Written early, at your request; PR J still opens after the window.
 **Decision 2 changed by you on 2027-01-01, from option A to a form of option B:** R2 and R4 run today, and Phase 2 closes without the certificate renewal. That needs its own live window from about 2027-01-13 and before 2027-01-28 (two more PRs, ≈ $0.05 more in E2E runs, plus the live time), and is a dated runbook task. The order stays F → G → H → I.
 - **Lost by this:** a short window may not reach 4 hours, so the `avivops-left-running` email at the new threshold (R6, live) may only be seen in the renewal window. R6 itself is proven by the policy's settings.
 - **Checked at 21:37 UTC, before PR F:** everything as in the starting point above; nothing running on GitHub or in the cluster; the nightly maintenance window starts at 01:00 UTC.
+
+#### PR F — Live, and back to `INFO` (R2 first half, R1 back)
+[#45](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/45), merged as `ebebaff8fff0` on 2027-01-01 at 21:50 UTC.
+
+| Proof | Result |
+|---|---|
+| Deploy while paused → live | [deploy 53204951910](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/53204951910): revision 20, HTTPS stable after 261 s; *infra changed: no* |
+| **R2**, first half | 1 pod, the Ingress, two forwarding rules (80, 443) on the reserved address; `/healthz` 200, unsigned webhook 401, `http://` 308; the same certificate |
+| **R1**, back | `AVIVOPS_LOG_LEVEL=INFO`; no DEBUG lines |
+| E2E while live | [e2e 53205631131](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/53205631131) passed in about a minute, two reviews, both `full`; `restore` skipped, still live |
