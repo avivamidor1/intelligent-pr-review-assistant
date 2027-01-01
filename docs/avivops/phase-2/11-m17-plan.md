@@ -266,3 +266,13 @@ Written early, at your request; PR J still opens after the window.
 - **Shorter than planned** (≈ 7–8 min): the good pod was Ready in seconds, not 2¼ minutes, as its node and the load balancer were still there.
 - CI was green on the PR, as expected (F4): only the running service can refuse this value.
 - `main` declared the broken value for 55 minutes, until PR H: the revert was first thought merged when it hadn't been created. Nothing deployed in between, so there was no second outage. After a revert, check that the PR says *Merged*.
+
+#### PR H — The revert, after a failed run
+[#47](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/47), merged as `a138c96dc548` on 2027-01-01 at 23:22 UTC.
+
+| Proof | Result |
+|---|---|
+| **Decision 3**, live for the first time | `changes`: *last completed run: failure 7694eba…*, then *infra changed: yes*, *app changed: yes* (*no base to compare with*) |
+| Terraform while live | [deploy 53215717111](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/53215717111): `infra-apply` passed with a node pool present, *No changes*. An apply that changes something while live is still unseen |
+| A deploy live → live | revision 23, a new image, `allowedAccountIds` correct; `/healthz` failed for 35 s (23:24:20 to 23:24:55) |
+| E2E while live | [e2e 53216013104](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/53216013104) passed, two reviews, both `full` |

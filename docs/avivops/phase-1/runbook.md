@@ -45,7 +45,7 @@ The alert definitions are files: change the file, run `uv run pytest tests/avivo
 | The merge | creates the Ingress and 1 pod, waits for stable HTTPS, then runs the E2E | removes the Ingress and the pod; the certificate, IP and DNS record stay |
 | Then | ≈ $0.04/h until you pause; `avivops-left-running` emails after 4 h | the E2E resumes for its test and pauses again (≈ $0.03) |
 
-While live, every merge that deploys restarts the pod: webhooks in that window get a 502.
+While live, every merge that deploys restarts the pod: webhooks in that window get a 502 (35 s, measured on 2027-01-01).
 
 The script is for emergencies, from an up-to-date `main`; what it changes lasts until the next deploy.
 
