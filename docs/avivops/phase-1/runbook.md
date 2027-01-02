@@ -1,7 +1,7 @@
-# AvivOps runbook (Phase 1)
+# AvivOps runbook
 
-> M10.5 · 2026-12-15. What to do when something is wrong, or due. Commands run from the repository root with your own `gcloud` login (project `aviv-517610`, region `us-central1`) and `gcloud container clusters get-credentials avivops --location us-central1`.
-> Updated for Phase 2 (deploys through Helm, M16, 2026-12-24). How deploys, costs and the release work: [chart README](../../../deploy/helm/avivops/README.md). Design: [02-architecture.md](02-architecture.md) (§7 security, §8 failure handling).
+> What to do when something is wrong, or due. Commands run from the repository root with your own `gcloud` login (project `aviv-517610`, region `us-central1`) and `gcloud container clusters get-credentials avivops --location us-central1`.
+> Written in M10.5 (2026-12-15), updated for Terraform and Helm (Phase 2, M17). It stays in `phase-1/` because the alert emails point here. How deploys, costs and the release work: [chart README](../../../deploy/helm/avivops/README.md). Terraform: [infra/README.md](../../../infra/README.md). Design: [phase 1](02-architecture.md) (§7 security, §8 failure handling) and [phase 2](../phase-2/02-architecture.md).
 
 ## Quick facts
 
@@ -11,7 +11,8 @@
 | Live | `https://api.avivops.com` (Ingress + 1 pod, ≈ $0.04/h) |
 | Deployed image | `kubectl -n avivops get deploy avivops -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}'` |
 | Paused or live | Declared in Git: `live` in [`values-production.yaml`](../../../deploy/helm/values-production.yaml) |
-| Deploys | merge to `main` → `deploy.yml` (Helm; applies what Git declares) → `e2e.yml` (resumes for the test if paused, then pauses again) |
+| Deploys | merge to `main` → `deploy.yml`: Terraform if the infrastructure changed, then Helm if the app or the chart did → `e2e.yml` (resumes for the test if paused, then pauses again) |
+| Infrastructure | Terraform in [`infra/production`](../../../infra/production/), changed [by PR](#infrastructure-terraform); drift is checked every Monday |
 | Alerts | email channel `AvivOps email`; three policies from [`deploy/monitoring/`](../../../deploy/monitoring/) |
 | Budget | ₪70/month GCP budget with email alerts. **Anthropic has no spend limit yet** (M10.3, skipped): only Anthropic's own billing emails would show a runaway bill |
 
@@ -19,7 +20,7 @@
 
 | When | What | How |
 |---|---|---|
-| **From about 2027-01-13, before 2027-01-28** | Certificate renewal (it renews only while the LB is up) | [Certificate renewal](#certificate-renewal) |
+| **Open task: from 2027-01-14, before 2027-01-28**, then again about every 45 days | Certificate renewal (it renews only while the LB is up): one PR to go live, one to pause | [Certificate renewal](#certificate-renewal) |
 | **Before 2027-03-15** | The E2E token `avivops-e2e` expires | [E2E token renewal](#e2e-token-renewal) |
 | From 2027-09-01 at the earliest | Google may start charging for alerting (≈ $0.35 per metric reference a month) | Re-check the Cloud Monitoring pricing page; the two metric policies would be affected |
 
@@ -33,11 +34,20 @@ A new or edited **log-based** policy (`avivops-error-logged`) took more than 3 m
 | **`avivops-container-restarts`** (ERROR) | The container restarted within 15 min. A deploy replaces the pod and doesn't count | `kubectl -n avivops get pods` and `kubectl -n avivops describe pod <pod>` (`Last State`, `Reason`); `kubectl -n avivops logs <pod> --previous`. Exit code 3 at start = missing or invalid configuration (fail fast); `OOMKilled` = memory. If a deploy caused it, [roll back](#rollback) |
 | **`avivops-left-running`** (WARNING) | The pod has been up for more than 4 h, so the LB is up too (≈ $0.6/day) | `deploy/workload.sh status`. If live isn't intended (a forgotten pause, or a red `restore` job in `e2e`): `deploy/workload.sh pause`. During an intended live window (certificate renewal, a demo), ignore it; it closes once paused |
 
-The alert definitions are files: change the file, run `uv run pytest tests/avivops/test_monitoring_policies.py`, open a PR: Terraform shows the plan there and applies it on the merge (since M14). IDs are in [14-m10-plan.md](14-m10-plan.md) (M10.3).
+The alert definitions are files: change the file, run `uv run pytest tests/avivops/test_monitoring_policies.py`, open a PR. Terraform shows the plan there and applies it on the merge; the policy keeps its ID. IDs are in [14-m10-plan.md](14-m10-plan.md) (M10.3).
 
 ## Status, resume, pause
 
-**Normally a PR** that changes `live` in `deploy/helm/values-production.yaml`. The script is for emergencies, from an up-to-date `main`; what it changes lasts until the next deploy.
+**Normally a PR** that changes `live` in [`values-production.yaml`](../../../deploy/helm/values-production.yaml):
+
+| | `live: true` | `live: false` |
+|---|---|---|
+| The merge | creates the Ingress and 1 pod, waits for stable HTTPS, then runs the E2E | removes the Ingress and the pod; the certificate, IP and DNS record stay |
+| Then | ≈ $0.04/h until you pause; `avivops-left-running` emails after 4 h | the E2E resumes for its test and pauses again (≈ $0.03) |
+
+While live, every merge that deploys restarts the pod: webhooks in that window get a 502 (35 s, measured on 2027-01-01).
+
+The script is for emergencies, from an up-to-date `main`; what it changes lasts until the next deploy.
 
 ```bash
 deploy/workload.sh status    # paused | live | break | absent
@@ -51,9 +61,35 @@ Don't pause or resume while a `deploy` or `e2e` run is in progress. Webhooks sen
 
 ## Deploy and rollback
 
-**Deploy** = merge to `main` a change to the code, the image files, the chart or its values, the deploy scripts or `deploy.yml`; or *Actions → deploy → Run workflow*. Every deploy starts `e2e` (≈ $0.03).
+**Deploy** = merge to `main` a change to the code, the image files, the chart or its values, the deploy scripts or `deploy.yml`; or *Actions → deploy → Run workflow*, which always applies and deploys `main`. Every deploy starts `e2e` (≈ $0.03 paused, ≈ $0.02 live). Changes under `infra/` or `deploy/monitoring/` go through [Terraform](#infrastructure-terraform) first; if nothing else changed, neither the deploy nor the E2E runs.
 
-<a id="rollback"></a>**Rollback** = a revert PR. In an emergency, [put back an earlier image](../../../deploy/helm/avivops/README.md#roll-back) with one Helm command; it lasts until the next deploy. Don't use `helm rollback` for that (some revisions are live ones, from the E2E).
+<a id="rollback"></a>**Rollback** = a revert PR (GitHub's *Revert* button). After a failed run, the next merge that starts `deploy.yml` applies and deploys everything, so the revert is always a real deploy. In an emergency, [put back an earlier image](../../../deploy/helm/avivops/README.md#roll-back) with one Helm command; it lasts until the next deploy. Don't use `helm rollback` for that (some revisions are live ones, from the E2E).
+
+<a id="failed-deploy"></a>**A deploy that fails while live.** `Recreate` stops the good pod first, so the service is down from the start of the rollout. If the new pod isn't Ready within 5 minutes, Helm puts the previous revision back by itself and the run is red.
+1. Don't run *deploy* by hand: `main` still declares the broken version, and the outage would start again.
+2. `curl -i https://api.avivops.com/healthz` → 200, and `helm history avivops -n avivops`: the last revision is `deployed`.
+3. Merge the revert, or a fix.
+4. [Redeliver](#redelivering-webhooks) the webhooks that got a 502.
+
+**Measured on 2027-01-01** (a bad setting, merged on purpose): down for 5 min 20 s, with 502 on every request: Helm's 5 minutes, then the good pod was back in under half a minute. `helm history` showed the bad revision as `failed`, then *Rollback to 20* as `deployed`. `avivops-error-logged` opened after 50 s; `avivops-container-restarts` only after 5 minutes, when the service was coming back. So the first email means it is probably still down. The cause is in the [error logs](#reading-logs) (*Application startup failed*, and the line above it).
+
+## Infrastructure (Terraform)
+
+Everything in GCP that Terraform manages is listed in [infra/README.md](../../../infra/README.md#production-whats-in-it-07-m13-planmd). Change it in Git, not in the console: the next apply undoes a manual change to anything the code declares.
+
+**Change it by PR.** The check `infra / plan` shows what would change; read it in the check's log. The merge runs `infra-apply`, then the app deploy if the app changed too. A failed apply stops the deploy. PR logs are public: never put a secret value or an email address in `infra/`.
+
+| Symptom | Means | Do |
+|---|---|---|
+| `infra / plan` red: *Instance cannot be destroyed*, or *refused: … replace* / *delete* / *forget* | The change would delete or recreate something. It can look harmless: a `description` on the static IP does it | Don't merge (GitHub blocks it). Find another way, or, if it's really intended, follow [the guard](../../../infra/README.md#changing-production-through-a-pr-since-m14) |
+| `infra / plan` or `infra-apply` red: *403*, *Required '…' permission* | A CI account lacks a role | Add the role in `infra/bootstrap` by PR, and [apply it yourself **before** merging](../../../infra/README.md#changing-bootstrap-you). Then *Re-run failed jobs* on the red run |
+| `infra-apply` red during the apply | Some changes may already be applied; Terraform recorded those. The app wasn't deployed | Read the error. Temporary (a timeout, a 5xx): *Re-run failed jobs*, which plans again and applies the rest. A wrong value: fix or revert it by PR |
+| *Error acquiring the state lock* | Another apply is running, or a killed one left its lock | Check that no `deploy` run and no local apply is in progress. Then, in `infra/production`: `terraform init` and `terraform force-unlock <ID from the error>`, and re-run |
+| `drift` red | Production differs from `main`; the run's summary names the resource. Nothing was changed | Keep the change: put it in the code by PR. Undo it: *Actions → deploy → Run workflow* (≈ $0.03 for the E2E). Then *Actions → drift → Run workflow* must be green |
+
+- **Drift only covers what the code declares.** A label or setting that isn't in `infra/` is not reported.
+- **The weekly check stops by itself** after 60 days without repository activity: re-enable it in the Actions tab.
+- **Rebuilding from nothing:** one list, [04 §6](../phase-2/04-manual-prerequisites.md#6-rebuild-from-nothing-for-reference).
 
 ## Reading logs
 
@@ -76,7 +112,7 @@ Add one line:
 | One job | `jsonPayload.job_id="<id from the failure notice>"` |
 | Rejected webhooks | `jsonPayload.msg="webhook rejected"` (`reason`, e.g. `missing_signature`, `bad_signature`) |
 
-Logs never contain diffs, PR text, tokens or keys (D11): don't add them while debugging.
+Logs never contain diffs, PR text, tokens or keys (D11): don't add them while debugging. For one more line per GitHub call (method, path, status, duration), set `logLevel: DEBUG` in `values-production.yaml` by PR, and set it back afterwards.
 
 ## Common failures
 
@@ -89,7 +125,8 @@ Logs never contain diffs, PR text, tokens or keys (D11): don't add them while de
 | GitHub deliveries show 503 | Queue full | Redeliver later |
 | GitHub deliveries show 401 | Webhook secret mismatch between the App and Secret Manager | [Rotate the webhook secret](#rotating-secrets) so both match |
 | `deploy` red at "Smoke test the image to be pushed" | The image fails a container check (nothing was pushed or deployed) | Read the step's output; reproduce with `docker build --platform linux/amd64 -t avivops:dev . && deploy/smoke-test.sh avivops:dev` |
-| `deploy` red after the push | Live: rollout not Ready within 5 min (crash at start, image pull); Helm went back to the previous revision. Or HTTPS not stable, or the cluster isn't what Git says (step *Verify*) | `helm history avivops -n avivops`; `kubectl -n avivops get pods`, `describe`, `logs`. Fix forward or [roll back](#rollback) |
+| `deploy` red after the push | Live: rollout not Ready within 5 min (crash at start, image pull); Helm went back to the previous revision. Or HTTPS not stable, or the cluster isn't what Git says (step *Verify*) | `helm history avivops -n avivops`; `kubectl -n avivops get pods`, `describe`, `logs`. Then [a deploy that fails while live](#failed-deploy) |
+| `infra / plan`, `infra-apply` or `drift` red | Terraform | [Infrastructure](#infrastructure-terraform) |
 | `another operation (install/upgrade/rollback) is in progress` | A job was killed during an upgrade; the release is stuck in `pending-…` | [Repair the release](../../../deploy/helm/avivops/README.md#repair-a-stuck-release) |
 | `e2e` red at the declared state | The cluster isn't what Git says, e.g. after a manual pause or resume | *Actions → deploy → Run workflow* puts Git's state back |
 | `e2e` red at the token check | `E2E_GITHUB_TOKEN` missing or expired | [E2E token renewal](#e2e-token-renewal). Nothing was resumed |
@@ -111,19 +148,42 @@ The pod reads `versions/latest` of each Secret Manager secret **when it starts**
 
 Old versions can be disabled afterwards: `gcloud secrets versions disable <n> --secret=<name>`.
 
+### Adding a secret
+
+The secret must exist **before** its PR: `infra / plan` checks every listed secret in Secret Manager, and the pod can't start without a value. So you create it, and the PR imports it. (Checked offline in M17; not yet done for real.)
+1. Create it and add the value (from stdin or a file, never on the command line):
+   ```bash
+   gcloud secrets create <name> --replication-policy=automatic
+   ```
+   ```bash
+   gcloud secrets versions add <name> --data-file=-
+   ```
+2. One PR with:
+   - `infra/production/secrets.tf`: the name in `local.secrets`, and an `import` block (`to = google_secret_manager_secret.avivops["<name>"]`, `id = "projects/aviv-517610/secrets/<name>"`);
+   - `.github/workflows/infra.yml`: the name in the list of *The planner can't write or read secret values*;
+   - the chart: `values-production.yaml`, `values.schema.json`, `secretproviderclass.yaml`, and a `…_FILE` variable in `deployment.yaml`;
+   - the setting in `src/avivops/`, and the three tests that name the secrets (they fail until you add it).
+3. The plan must say *1 to import, 1 to add, 0 to change, 0 to destroy* (the one to add is the pod's read access). Merge.
+4. Remove the `import` block in any later PR.
+
 ## Redelivering webhooks
 
 GitHub App settings → *Advanced → Recent Deliveries* → pick the delivery → *Redeliver* (the workload must be live). A redelivery keeps the same delivery ID. The service records an ID only once it has handled it (queued, ignored or not allowed), so a delivery that never reached it (paused, 502) or got a 503 is accepted when redelivered. One it already handled is answered `duplicate` until the pod restarts (the record is in memory). To force a fresh review instead, push a new commit, or close and reopen the PR (`reopened` reviews only if the head commit has no AvivOps review yet).
 
 ## Certificate renewal
 
-The Google-managed certificate (expires **2027-01-28**) lasts 45 days. Google starts renewing those [about 15 days before expiry](https://docs.cloud.google.com/load-balancing/docs/ssl-certificates/google-managed-certs), **only while the LB is up**.
-1. From about 2027-01-13: a PR with `live: true` (not `workload.sh resume`: the next deploy would pause it again).
-2. Leave it up for a few hours (≈ $0.04/h; `avivops-left-running` will email after 4 h, expected), checking `gcloud compute ssl-certificates list` for a later `EXPIRE_TIME`.
-3. Renewed → a PR with `live: false`. Not yet → leave it up longer, or pause and try again another day.
-4. Good moment for Phase 2's live tests (M17).
+The Google-managed certificate (expires **2027-01-28**) lasts 45 days. Google starts renewing those [about 15 days before expiry](https://docs.cloud.google.com/load-balancing/docs/ssl-certificates/google-managed-certs), **only while the LB is up**. The workload is normally paused, so this comes back about every 45 days. Two ways:
 
-If a resume ever finds the certificate expired or `FAILED_NOT_VISIBLE`: wait up to ~60–90 min for re-provisioning, or `kubectl -n avivops delete managedcertificate avivops`, then *Actions → deploy → Run workflow*, which creates it again.
+**Renew it** with a live window in the last 15 days (≈ $1 a day):
+1. A PR with `live: true` (not `workload.sh resume`: the next deploy would pause it again).
+2. Leave it up, and check `gcloud compute ssl-certificates list` for a later `EXPIRE_TIME`. Google gives no duration and says it can take days. `avivops-left-running` emails after 4 h, as expected.
+3. Renewed → a PR with `live: false`, and the new dates in [Dates](#dates). Not renewed after 3 days → look for the cause before paying for more.
+
+**Or let it expire**, if nobody needs the service for a while. Nothing is served while paused anyway, but every deploy's E2E fails until there is a valid certificate, and the next resume takes 60–90 minutes more.
+
+> **Next: a live window between 2027-01-14 and 2027-01-27.** No renewal has been done yet, so afterwards note here how long it took, and put the new expiry and the next window (its last 15 days) in [Dates](#dates). It should also bring the first `avivops-left-running` email at the 4 h threshold.
+
+If a resume ever finds the certificate expired or `FAILED_NOT_VISIBLE`: wait up to ~60–90 min for re-provisioning, or `kubectl -n avivops delete managedcertificate avivops`, then *Actions → deploy → Run workflow*, which creates it again. That run may go red first: it waits only 15 minutes for HTTPS.
 
 ## E2E token renewal
 

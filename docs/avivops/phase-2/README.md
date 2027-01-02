@@ -1,6 +1,6 @@
 # AvivOps — Phase 2 documentation: GitOps-style backend deployment
 
-> Step A (assessment and plan) · 2026-12-17 · **Status: approved 2026-12-18.** Decisions P1–P9 and the answers to Q1–Q3 below are approved; each milestone's Step B plan confirms the details against the live project.
+> Step A (assessment and plan) · 2026-12-17 · **Status: complete 2027-01-02** (approved 2026-12-18). Decisions P1–P9 and the answers to Q1–Q3 below are approved; each milestone's Step B plan confirms the details against the live project.
 > Phase 1 (M0–M10, complete 2026-12-15) is in [`../phase-1/`](../phase-1/README.md). Its documents were not changed, except a pointer to this folder.
 
 | Document | Content |
@@ -73,7 +73,7 @@ Same principle as Phase 1: **offline first, then a no-op against the real thing,
 |---|---|---|---|
 | Q1 | Run a weekly scheduled `terraform plan` to report drift (free, read-only)? | M14 | **Yes**: weekly, read-only, report only, never apply (`drift.yml`, M14.4) |
 | Q2 | Exact Terraform and Helm versions | M11 | **The latest stable releases**, chosen and pinned in M11 (locally and in CI) |
-| Q3 | Use the certificate-renewal live window (from 2026-12-29, before 2027-01-28) for M16/M17's live tests? | M16 | **Yes, if the timing aligns**: one live window instead of two; otherwise separate windows |
+| Q3 | Use the certificate-renewal live window (from about 2027-01-13, before 2027-01-28; *corrected in M17, was 2026-12-29*) for M16/M17's live tests? | M16 | **Yes, if the timing aligns**: one live window instead of two; otherwise separate windows |
 
 ## Tool versions (pinned, M11.1)
 
@@ -89,22 +89,23 @@ Upgrades are a normal PR that moves the local and CI versions together (04 §4).
 
 Phase 1's docs use "Phase 2" loosely for the later product work in [02-architecture.md §9](../phase-1/02-architecture.md#9-phase-1-vs-future-extensions) (durable queue, database, multiple replicas, Gateway API instead of Ingress, Check Runs). **None of that is in this Phase 2.** The service, the image and the edge (Ingress + ManagedCertificate) stay as they are; only how they are described and deployed changes. Also out: Argo CD / Flux, a staging cluster, Terraform for GitHub settings, Binary Authorization.
 
-## Current status (2026-12-24)
+## Current status (2027-01-02): Phase 2 complete
 - ✅ Step A written (this folder) and approved: P1–P9 as written, Q1–Q3 answered above.
 - ✅ **M11 Baseline & inventory** ([05-m11-plan.md](05-m11-plan.md)): Terraform 1.17.3 and Helm 4.3.3 installed and pinned; every resource in 01 §2 verified read-only (no differences in what exists, 15 settings/records corrected or added); 28 import IDs; **seven open questions for M12 Step B**, all undecided (the WIF pool design among them).
 - ✅ **M12 Terraform bootstrap** ([06-m12-plan.md](06-m12-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra/bootstrap/` applied by you; state in `gs://aviv-517610-tfstate/bootstrap/`; the WIF pool `github`, provider `github-actions` and `github-deployer` imported with no change; new identities `github-terraform` and `github-planner`, each with its own pool and provider (not yet used: M14); D20 amended (CI plans production only). Phase 1's deploy and E2E re-proven through the imported identity (2026-12-20).
 - ✅ **M13 Terraform production stack** ([07-m13-plan.md](07-m13-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra/production/` imported by you with **20 imported, 0 changed** (7 APIs, AR + cleanup policies, the Autopilot cluster, 3 secrets + their IAM, IP, A record, 3 alert policies from the JSON files); state in `gs://aviv-517610-tfstate/production/`; plan empty; no GCP resource modified.
-- ✅ **M14 Terraform in CI** ([08-m14-plan.md](08-m14-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra.yml` plans production on PRs (required check `infra / plan`) and applies it on merge before the deploy; a guard refuses any delete, replace or forget; `drift.yml` reports weekly. Both identities proven live (no missing role): `github-planner` on the PR, `github-terraform` on the merge, whose plan was *No changes*, so nothing was applied. Open: whether Dependabot PRs get an OIDC token.
+- ✅ **M14 Terraform in CI** ([08-m14-plan.md](08-m14-plan.md), [`infra/README.md`](../../../infra/README.md)): `infra.yml` plans production on PRs (required check `infra / plan`) and applies it on merge before the deploy; a guard refuses any delete, replace or forget; `drift.yml` reports weekly. Both identities proven live (no missing role): `github-planner` on the PR, `github-terraform` on the merge, whose plan was *No changes*, so nothing was applied. Dependabot PRs do get an OIDC token (seen 2026-12-28).
 - ✅ **M15 Helm chart** ([09-m15-plan.md](09-m15-plan.md), [chart README](../../../deploy/helm/avivops/README.md)): `deploy/helm/avivops/` and `values-production.yaml` (`live: false`) render exactly the objects in `deploy/k8s/`; policy, equivalence and cross-layer tests in `lint-test`. Not deployed from until M16. The merge's deploy (still `deploy.sh`) and E2E passed.
 - ✅ **M16 Helm in CI** ([10-m16-plan.md](10-m16-plan.md)): deploys apply the state declared in Git with `helm upgrade`, only when the app or the chart changed; `workload.sh` and the E2E go through the release; `deploy.sh` and `deploy/k8s/` removed; the adoption rehearsed on a local cluster, then done live without recreating anything. The merge's deploy (revision 2) and E2E passed.
-- 🟨 **M17** ([11-m17-plan.md](11-m17-plan.md)): plan approved 2026-12-24, in progress; one live window from 2027-01-14. Workload paused (image `2b004891ddb5`, Helm revision 4); certificate renewal from about 2027-01-13, not 2026-12-29 (expiry 2027-01-28; plan, F1); E2E token expires 2027-03-15.
+- ✅ **M17 Representative changes** ([11-m17-plan.md](11-m17-plan.md)): R1–R10 each proven through a PR in GitHub (R9: a console change, found by the drift run). Among them a forbidden change refused in CI, a broken deploy that Helm rolled back (down for 5 min 20 s) and a live window opened and closed by PR. The [runbook](../phase-1/runbook.md) covers Terraform and Helm.
+- **Open dates**, all in the [runbook](../phase-1/runbook.md#dates): the certificate renewal in its own live window, from 2027-01-14 and before 2027-01-28; the E2E token before 2027-03-15.
 
 ## Git and session workflow
 Unchanged from Phase 1: one branch and one PR per milestone (e.g. `avivops/m12-terraform-bootstrap`), one commit per subtask with tests passing, you merge, one new session per milestone, Step B (milestone plan) and Step C (subtask) approvals inside each milestone. Each milestone's Step B plan becomes `05-m11-plan.md`, `06-m12-plan.md`, … in this folder.
 
 **Hand-off at the end of every milestone (as in Phase 1):** after the milestone's PR is open, the session ends with a short prompt to paste into the next milestone's new session. The prompt covers:
 - what is merged, and a one-line summary of what this milestone built;
-- the live state (paused or live) and any dated items, such as the certificate renewal from 2026-12-29 (expiry 2027-01-28);
+- the live state (paused or live) and any dated items, such as the certificate renewal from about 2027-01-13 (expiry 2027-01-28);
 - which milestone to start, and the docs to read first, including this milestone's plan and its "carried forward" notes;
 - the workflow: the branch name, the Step B plan to approve before any code, one subtask at a time with pytest + ruff, one commit and a short report per subtask, then wait for "continue";
 - reminders specific to the next milestone (cost, manual steps, safety guards);

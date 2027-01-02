@@ -1,6 +1,6 @@
 # 04 — Manual prerequisites: what stays outside the automation
 
-> AvivOps Phase 2 · Step A · written 2026-12-17. The requirement asks to automate as much as possible and to **document what must be pre-configured by hand**. This is that list. Everything not listed here is (or becomes, in M12–M16) code in this repository, applied by a pipeline.
+> AvivOps Phase 2 · written 2026-12-17 (Step A), final in M17. The requirement asks to automate as much as possible and to **document what must be pre-configured by hand**. This is that list. Everything not listed here is code in this repository, applied by a pipeline.
 >
 > The Phase 1 secret-handling rules still apply ([phase-1 checklist](../phase-1/04-external-setup-checklist.md), header): no secret value in the chat, a commit, a YAML/HCL file, a variables file or a command line.
 
@@ -38,13 +38,13 @@ An item stays manual for one of four reasons:
 | N-3 | Apply the first `infra/production` imports locally | A (CI apply doesn't exist yet) | ✅ M13.5 (2026-12-21) | Done ([07](07-m13-plan.md#m135-the-import-you-guided-2026-12-21)): `terraform init` (created the empty `production` state) → `plan -generate-config-out` (the cluster draft) → `plan -out` → reviewed together → `apply`: 20 imported, 0 changed → `plan` = no changes. **Since M14**, CI plans production changes on PRs and applies them on merge ([`infra/README.md`](../../../infra/README.md)) |
 | N-4 | Add `infra / plan` (and `chart`, if separate) to the ruleset's required checks | B | ✅ `infra / plan` in M14.6 (2026-12-22). No `chart` check: the chart tests are part of `lint-test` (M15) | Repo → Settings → Rules → Rulesets → `main` |
 | N-5 | Helm adoption of the live objects and the first `helm upgrade --install` | A (CI's Helm path doesn't exist yet) | ✅ M16.7 (2026-12-24) | Done once: the seven steps of the [M16 plan](10-m16-plan.md), decision 2, from your laptop, right before the M16 merge. A rebuilt cluster doesn't need it |
-| N-6 | Add the first value of any **new** secret | C | whenever a PR adds a secret | After the merge that creates it: `gcloud secrets versions add NAME --data-file=-` |
+| N-6 | Create any **new** secret and add its first value | A, C | **before** the PR that adds it | `gcloud secrets create`, then `gcloud secrets versions add NAME --data-file=-`; the PR imports it. *Corrected in M17:* not after the merge, because the PR's `infra / plan` expects the secret to exist and the pod needs its value. Steps: [runbook](../phase-1/runbook.md#adding-a-secret) |
 
 ## 4. Recurring manual items
 
 | When | Item | Phase 2 change |
 |---|---|---|
-| From about 2027-01-13 (15 days before expiry), before 2027-01-28, and then in the last 15 days of every 45-day certificate | Certificate renewal needs the LB up for a while | Done by PR: `live: true`, then `live: false` (no CLI) |
+| From about 2027-01-13 (15 days before expiry), before 2027-01-28, and then in the last 15 days of every 45-day certificate | Certificate renewal needs the LB up for a while, or accept the expiry ([runbook](../phase-1/runbook.md#certificate-renewal)) | Done by PR: `live: true`, then `live: false` (no CLI) |
 | Before 2027-03-15 | Renew the E2E token (checklist G8) | Unchanged |
 | On rotation | New secret value → new version → restart (`kubectl rollout restart` or a deploy) | Unchanged |
 | Rarely | Bootstrap changes (a new CI identity, a role change) | Applied by you (N-2) |

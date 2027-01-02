@@ -5,7 +5,7 @@ An AI pull-request reviewer built with LangGraph and LangChain on Claude. One re
 - **AvivOps**, a GitHub App service on Google Kubernetes Engine. Install the App on a repository, and every opened or updated pull request gets **one review comment**, updated in place on each push.
 - **A one-shot CLI**: a PR as JSON in, a structured review as JSON out (`risk_level`, `risk_reasoning`, `architectural_impact`, `review_focus_areas`, `complexity_score`, `confidence`, `reasoning_trace`).
 
-The engine's design is in [`docs/PLAN.md`](docs/PLAN.md). The service's architecture, decisions, milestone plans and operations are in [`docs/avivops/phase-1/`](docs/avivops/phase-1/README.md), with the [runbook](docs/avivops/phase-1/runbook.md) for when something breaks.
+The engine's design is in [`docs/PLAN.md`](docs/PLAN.md). The service's architecture and decisions are in [`docs/avivops/phase-1/`](docs/avivops/phase-1/README.md), its deployment from Git (Terraform, Helm, GitHub Actions) in [`docs/avivops/phase-2/`](docs/avivops/phase-2/README.md), and the [runbook](docs/avivops/phase-1/runbook.md) is for when something breaks or is due.
 
 ## Architecture
 
@@ -56,13 +56,22 @@ Nothing is stored: no database, no disk writes; GitHub is the source of truth. L
 
 ## Deploy, CI/CD and E2E
 
+The whole backend is declared in this repository, and a merge to `main` applies it:
+
+| Layer | Declared in | Applied by |
+|---|---|---|
+| Google Cloud: cluster, image registry, secret objects and their access, static IP, DNS record, alerts | Terraform, [`infra/production/`](infra/README.md) | `deploy.yml`, before the app |
+| The Kubernetes objects, and whether the service is paused or live | A [Helm chart](deploy/helm/avivops/README.md) and [`values-production.yaml`](deploy/helm/values-production.yaml) | `deploy.yml` |
+| The CI identities, their roles and Terraform's state bucket | Terraform, [`infra/bootstrap/`](infra/README.md) | By hand, rarely: CI can't widen its own access |
+
 | Workflow | When | What |
 |---|---|---|
-| [`ci.yml`](.github/workflows/ci.yml) | Every PR (required by the `main` ruleset) | `ruff check .`, the offline test suite, a linux/amd64 image build and a container smoke test (non-root, read-only, `/healthz`, unsigned webhook 401, graceful SIGTERM). No secrets |
-| [`deploy.yml`](.github/workflows/deploy.yml) | A merge to `main`; or on demand. It deploys only if the code, the image or the chart changed since the last run, or if that run didn't succeed | CI → keyless Google auth (Workload Identity Federation) → build → smoke test of that exact image → push `:<commit sha12>` → `helm upgrade`, which applies **the state declared in Git, including paused or live**, and rolls back a failed rollout |
+| [`ci.yml`](.github/workflows/ci.yml) | Every PR (required by the `main` ruleset) | `ruff check .`, the offline test suite, a linux/amd64 image build and a container smoke test (non-root, read-only, `/healthz`, unsigned webhook 401, graceful SIGTERM). If the infrastructure changed, a read-only Terraform plan ([`infra.yml`](.github/workflows/infra.yml)). No secrets |
+| [`deploy.yml`](.github/workflows/deploy.yml) | A merge to `main`; or on demand. Each half runs only if its files changed since the last run, or if that run didn't succeed | CI → **Terraform apply** (refuses to delete or replace anything; a failure stops the deploy) → keyless Google auth (Workload Identity Federation) → build → smoke test of that exact image → push `:<commit sha12>` → `helm upgrade`, which applies **the state declared in Git, including paused or live**, and rolls back a failed rollout |
 | [`e2e.yml`](.github/workflows/e2e.yml) | After every run that deployed something; or on demand. Never on PRs | Resumes the workload if paused, opens a small docs PR in a sandbox repository, expects one AvivOps comment for the head commit, pushes again and expects the **same** comment updated, cleans up, and pauses again in a separate job that always runs |
+| [`drift.yml`](.github/workflows/drift.yml) | Every Monday; or on demand | A read-only Terraform plan that fails if production differs from `main`. It changes nothing |
 
-The Kubernetes objects are one [Helm chart](deploy/helm/avivops/README.md); [`values-production.yaml`](deploy/helm/values-production.yaml) declares production, including `live: true` or `false`. Rollback is a revert PR ([emergencies](deploy/helm/avivops/README.md#roll-back)).
+Rollback is a revert PR ([emergencies](deploy/helm/avivops/README.md#roll-back)). What must still be set up by hand (the project and billing, the domain, the GitHub App, secret values, the alert email address) is listed with reasons in the [manual prerequisites](docs/avivops/phase-2/04-manual-prerequisites.md).
 
 ## Running costs, pause and resume
 
@@ -89,11 +98,11 @@ A ₪70/month GCP budget alerts by email; three Cloud Monitoring alerts email on
 - **Secrets** live only in Secret Manager and reach the pod as read-only files through Workload Identity; CI has no keys at all (Workload Identity Federation, restricted to this repository, `main` and the `production` environment).
 - The container runs as non-root on a read-only filesystem; PR content is treated as untrusted data throughout ([architecture §7](docs/avivops/phase-1/02-architecture.md#7-security-boundaries)).
 
-## Service limitations (Phase 1)
+## Service limitations
 - **One replica, in-memory queue:** a restart loses queued reviews, and webhooks sent while paused or during a deploy are lost; redeliver them or push again.
 - **Paused by default:** reviews happen only while the workload is live.
 - **The allowlist decides who gets reviews**; the App is installable by anyone but reviews nothing for other accounts.
-- One environment (production) plus a sandbox repository; no staging, no Terraform. What a later phase could add is in [architecture §9](docs/avivops/phase-1/02-architecture.md#9-phase-1-vs-future-extensions).
+- One environment (production) plus a sandbox repository; no staging. What a later phase could add is in [architecture §9](docs/avivops/phase-1/02-architecture.md#9-phase-1-vs-future-extensions).
 
 ## The CLI
 
@@ -212,7 +221,7 @@ flowchart TD
 I built this with **Claude Code** (Claude Opus 5.5) as a pair programmer, on a plan-first workflow:
 - **Plan before code.** The design was written and revised in [`docs/PLAN.md`](docs/PLAN.md) before implementation. A senior engineer's review cut the first, three-lane design down to the current one.
 - **Explicit phases.** Each phase in [`docs/phases.md`](docs/phases.md) got explicit sub-tasks (signatures, rules, expected test values) and open decisions, each with a recommendation and an alternative. I approved or changed every one before any code was written. That file records each decision, review finding and result.
-- **AvivOps, the same way.** The service started with an assessment and an architecture proposal (decisions D1–D13), then one plan per milestone (M0–M10) in [`docs/avivops/phase-1/`](docs/avivops/phase-1/README.md), each approved before any code, with one branch and one PR per milestone. Every paid or cloud step was confirmed first and recorded with its result and cost.
+- **AvivOps, the same way.** The service started with an assessment and an architecture proposal (decisions D1–D13, later D14–D25), then one plan per milestone (M0–M10 in [`docs/avivops/phase-1/`](docs/avivops/phase-1/README.md), M11–M17 for Terraform and Helm in [`docs/avivops/phase-2/`](docs/avivops/phase-2/README.md)), each approved before any code, with one branch and one PR per milestone. Every paid or cloud step was confirmed first and recorded with its result and cost.
 - **Standing rules** for the assistant are in [`CLAUDE.md`](CLAUDE.md) and [`AGENTS.md`](AGENTS.md): no new graph nodes without a plan change, no paid API calls in tests, and never claiming that untested behaviour works.
 - **Validating the output.** After each phase, review agents (code review and simplification) checked the work, and I chose which findings to apply. Deliberately broken code (fault injection) confirmed the tests catch real bugs. Small experiments checked library and provider behaviour before the code relied on it: LangGraph's error-handler semantics (offline), Jev's response format and Anthropic's error types (on the real APIs).
 
