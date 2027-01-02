@@ -1,6 +1,6 @@
 # 11 — M17 plan (Step B): representative changes, runbook, docs
 
-> Written 2026-12-24 · **Status: approved 2026-12-24, decisions 1–8 as written** (decision 2: option A, one live window from 2027-01-14).
+> Written 2026-12-24 · **Status: done 2027-01-02.** Approved 2026-12-24, decisions 1–8 as written; decision 2 was changed on 2027-01-01 (the live tests then, the certificate renewal later; see M17.6).
 > First branch: `avivops/m17-representative-changes` (from `main` at `2b00489`). Its first commit records M16.7 and M16.8.
 > Kept proportionate for a solo project, as M12.0b–M16 were.
 
@@ -220,9 +220,7 @@ Written early, at your request; PR J still opens after the window.
 - **Found on the way: a PR that adds a new secret can't pass `infra / plan`.** The planner's permission check covers every declared secret, and Google answers with an empty list for one that doesn't exist. The tests also tie Terraform, the workflow and the chart to the same list, so it can't be split. 04 (N-6) said to add the value *after* the merge, which can't work. The runbook now has you create the secret first and the PR import it. **Checked offline only:** in a scratch copy `terraform validate` passed, and in the chart and infrastructure tests only those that list the secrets by name failed, as they should.
 - **PR J starts the deploy workflow after all**, because it changes `infra/README.md`: a plan with *No changes*, no deploy, no E2E, no cost.
 
-**Left for the end of M17.7:**
-1. The two gaps in the runbook, marked `TODO(M17.6`: R4's measured outage, and the renewal with its new dates.
-2. "Complete" in the phase-2 README, 03 and `docs/PLAN.md` §16, once it is true.
+Left for the end of M17.7, done there: R4's outage and the renewal in the runbook, and "complete" in the phase-2 README, 03 and `docs/PLAN.md` §16.
 
 ### Before the live window (checked 2027-01-01, read-only)
 - **The weekly drift schedule works:** its first scheduled run since M17.5, [52340988376](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/52340988376) on Monday 2026-12-28, is green (*No changes*). GitHub started it at 16:50 UTC, not 06:17: scheduled runs can be late.
@@ -276,3 +274,22 @@ Written early, at your request; PR J still opens after the window.
 | Terraform while live | [deploy 53215717111](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/53215717111): `infra-apply` passed with a node pool present, *No changes*. An apply that changes something while live is still unseen |
 | A deploy live → live | revision 23, a new image, `allowedAccountIds` correct; `/healthz` failed for 35 s (23:24:20 to 23:24:55) |
 | E2E while live | [e2e 53216013104](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/53216013104) passed, two reviews, both `full` |
+
+#### PR I — Paused again (R2 second half)
+[#48](https://github.com/avivamidor1/intelligent-pr-review-assistant/pull/48), merged as `10c09eecc11a` on 2027-01-01 at 23:51 UTC. The service had been live for two hours.
+
+| Proof | Result |
+|---|---|
+| Live → paused by PR | [deploy 53218880294](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/53218880294): revision 24, *infra changed: no* |
+| E2E from paused | [e2e 53219199068](https://github.com/avivamidor1/intelligent-pr-review-assistant/actions/runs/53219199068) passed, two reviews, both `full`; `restore` paused it again |
+| **R2**, second half (00:03 UTC) | 0 pods, no Ingress, no forwarding rules or backend services; revision 26 `deployed`. Kept: the certificate (`ACTIVE`, 2027-01-28), the reserved address, the DNS record |
+
+### M17.7 — PR J and the end of Phase 2 (2027-01-02)
+**R1–R10 each have recorded evidence above.** The workload is paused, the release is `deployed` and nothing is running. The last drift runs were green (by hand 2026-12-24, scheduled 2026-12-28), and no infrastructure code has changed since, except the login action's version in `infra.yml`; Terraform planned *No changes* again in PR H. PR J's merge plans once more.
+
+**Cost of M17:** ≈ $0.30, estimated: eight E2E runs and about two hours live.
+
+**Not seen in M17, and accepted:**
+- the certificate renewal, and the `avivops-left-running` email at 4 hours: both in the renewal window (runbook);
+- an apply that changes infrastructure while live;
+- adding a secret by the new steps.

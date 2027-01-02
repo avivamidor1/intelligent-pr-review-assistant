@@ -20,7 +20,7 @@
 
 | When | What | How |
 |---|---|---|
-| **From about 2027-01-13, before 2027-01-28**, then again about every 45 days | Certificate renewal (it renews only while the LB is up) | [Certificate renewal](#certificate-renewal) |
+| **Open task: from 2027-01-14, before 2027-01-28**, then again about every 45 days | Certificate renewal (it renews only while the LB is up): one PR to go live, one to pause | [Certificate renewal](#certificate-renewal) |
 | **Before 2027-03-15** | The E2E token `avivops-e2e` expires | [E2E token renewal](#e2e-token-renewal) |
 | From 2027-09-01 at the earliest | Google may start charging for alerting (≈ $0.35 per metric reference a month) | Re-check the Cloud Monitoring pricing page; the two metric policies would be affected |
 
@@ -181,7 +181,7 @@ The Google-managed certificate (expires **2027-01-28**) lasts 45 days. Google st
 
 **Or let it expire**, if nobody needs the service for a while. Nothing is served while paused anyway, but every deploy's E2E fails until there is a valid certificate, and the next resume takes 60–90 minutes more.
 
-> **TODO(M17.6, renewal):** how long the January 2027 renewal took, the new expiry, and the next window (its last 15 days). Update [Dates](#dates) too.
+> **Next: a live window between 2027-01-14 and 2027-01-27.** No renewal has been done yet, so afterwards note here how long it took, and put the new expiry and the next window (its last 15 days) in [Dates](#dates). It should also bring the first `avivops-left-running` email at the 4 h threshold.
 
 If a resume ever finds the certificate expired or `FAILED_NOT_VISIBLE`: wait up to ~60–90 min for re-provisioning, or `kubectl -n avivops delete managedcertificate avivops`, then *Actions → deploy → Run workflow*, which creates it again. That run may go red first: it waits only 15 minutes for HTTPS.
 
